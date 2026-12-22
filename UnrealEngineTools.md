@@ -4,12 +4,13 @@
 
 ## How to Read This Guide
 
-This guide covers Unreal Engine 4 (4.22–4.27) and Unreal Engine 5 (5.0–5.6+). Every tip that differs meaningfully between engine generations is tagged:
+This guide covers Unreal Engine 4 (4.22–4.27) and Unreal Engine 5 (5.0–5.9; 5.9 was released in December 2026, so advice tagged for it has little production mileage yet). Every tip that differs meaningfully between engine generations is tagged:
 
 - **[UE4 + UE5]** — applies to both engines without significant changes
 - **[UE4 only]** — UE4-specific feature or workflow removed or replaced in UE5
 - **[UE5 only]** — UE5-exclusive feature not present or experimental in UE4
 - **[Deprecated in UE5]** — was standard in UE4, removed or superseded in UE5
+- **[UE5.x+]** / **[UE5.x–5.y]** — applies from that version on, or only in that version range; *Beta* / *Experimental* is Epic's own status for the feature
 
 **Profile first.** Every section assumes you have profiling data pointing at the bottleneck. Optimizing without data produces regressions as often as gains.
 
@@ -23,11 +24,11 @@ This guide covers Unreal Engine 4 (4.22–4.27) and Unreal Engine 5 (5.0–5.6+)
   - [View Modes (UE4 + UE5)](#view-modes-ue4--ue5)
   - [Unreal Engine Profiler (Session Frontend) (UE4 + UE5 — Legacy)](#unreal-engine-profiler-session-frontend-ue4--ue5--legacy)
   - [GPU Visualizer (UE4 + UE5)](#gpu-visualizer-ue4--ue5)
-  - [Unreal Insights (UE4.21+, primary tool in UE5)](#unreal-insights-ue421-primary-tool-in-ue5)
+  - [Unreal Insights (UE4.23+, primary tool in UE5)](#unreal-insights-ue423-primary-tool-in-ue5)
     - [Setting Up: Server, Client, Trace Files](#setting-up-server-client-trace-files)
       - [UnrealTraceServer, Ports, and Network Captures](#unrealtraceserver-ports-and-network-captures)
       - [File Location, Retention, and On-Disk Size](#file-location-retention-and-on-disk-size)
-      - [Late-Attach with Trace.SendTo and -tracehost=](#late-attach-with-tracesendto-and--tracehost)
+      - [Late-Attach with Trace.Send and -tracehost=](#late-attach-with-tracesend-and--tracehost)
     - [Trace Channels — The Channel Cheat Sheet](#trace-channels--the-channel-cheat-sheet)
       - [Default Channels](#default-channels)
       - [Memory Channels: Costs and Tradeoffs](#memory-channels-costs-and-tradeoffs)
@@ -39,7 +40,7 @@ This guide covers Unreal Engine 4 (4.22–4.27) and Unreal Engine 5 (5.0–5.6+)
     - [Capturing Data](#capturing-data)
       - [Editor vs Standalone vs Packaged Test Build Differences](#editor-vs-standalone-vs-packaged-test-build-differences)
       - [The "Always Profile in Test Build" Rule](#the-always-profile-in-test-build-rule)
-      - [Targeted Captures with Trace.Start / Trace.Stop](#targeted-captures-with-tracestart--tracestop)
+      - [Targeted Captures with Trace.File / Trace.Stop](#targeted-captures-with-tracefile--tracestop)
       - [Capturing the First 60 Seconds vs Steady-State](#capturing-the-first-60-seconds-vs-steady-state)
       - [Network Captures (Multiple Clients)](#network-captures-multiple-clients)
       - [Late-Attach to Running Instances](#late-attach-to-running-instances)
@@ -106,7 +107,7 @@ This guide covers Unreal Engine 4 (4.22–4.27) and Unreal Engine 5 (5.0–5.6+)
   - [RenderDoc / PIX / NSight (UE4 + UE5)](#renderdoc--pix--nsight-ue4--ue5)
   - [GPU Profiling & Debugging Field Tips (UE4 + UE5)](#gpu-profiling--debugging-field-tips-ue4--ue5)
   - [Build Configurations (UE4 + UE5)](#build-configurations-ue4--ue5)
-  - [LLM (Low-Level Memory Tracker) (UE4.20+ expanded in UE5)](#llm-low-level-memory-tracker-ue420-expanded-in-ue5)
+  - [LLM (Low-Level Memory Tracker) (UE4.18+ expanded in UE5)](#llm-low-level-memory-tracker-ue418-expanded-in-ue5)
 - [Prerequisites for Checkups](#prerequisites-for-checkups)
 - [Basic Checkup List (UE4 + UE5)](#basic-checkup-list-ue4--ue5)
 - [Advanced Checkup List (UE4 + UE5)](#advanced-checkup-list-ue4--ue5)
@@ -123,24 +124,26 @@ Always run `stat unit` first. It tells you which thread is over budget.
 |---|---|
 | `stat none` | Clears all active stat overlays |
 | `stat fps` | Frame time and FPS counter |
-| `stat unit` | Game / Draw / GPU / RHIT thread times — primary bottleneck identifier |
+| `stat unit` | Game / Draw / GPU / RHIT thread times — primary bottleneck identifier. **[UE5.6+]** also shows the current render resolution; **[UE5.8+]** adds VRAM used/budget on discrete GPUs |
 | `stat unitgraph` | Rolling time-series graph of all thread times |
-| `stat game` | Game Thread tick group breakdown |
+| `stat game` | Gameplay costs on the Game Thread: tick queueing, actor spawning, component moves, overlaps |
+| `stat tickgroups` | Game Thread tick group breakdown |
 | `stat scenerendering` | Draw call count, primitive count, mesh draw commands |
-| `stat gpu` | GPU pass breakdown (requires `r.GPUStatsEnabled 1`) |
-| `stat particles` | Particle system CPU budget |
-| `stat hitches` | Flags frames above hitch threshold (default 200 ms) |
+| `stat gpu` | GPU pass breakdown (no setup needed; `r.GPUStatsEnabled`, on by default, is **[removed in UE5.8]**) |
+| `stat particles` | Cascade particle system CPU budget; for Niagara use `stat niagara` and `stat niagaraoverview` |
+| `stat hitches` | Flags frames above hitch threshold (`t.HitchFrameTimeThreshold`, default 60 ms) |
 | `stat namedevents` | Enables runtime named event instrumentation |
 | `stat memory` | High-level memory category totals |
 | `stat streaming` | Texture and mesh streaming status |
-| `stat streaming.details` | Detailed streaming pool breakdown |
-| `stat shadercomplexity` | (View Mode) — see View Modes section |
-| `stat nanite` **[UE5 only]** | Nanite cluster/triangle/instance stats |
-| `stat lumen` **[UE5 only]** | Lumen probe and cache stats |
-| `stat virtualshadowmaps` **[UE5 only]** | VSM page pool usage and cache stats |
-| `stat raytracing` | Ray tracing pass counts (when RT enabled) |
+| `stat streamingdetails` | Detailed streaming pool breakdown |
+| `viewmode shadercomplexity` | View mode, not a stat — see View Modes section |
+| `NaniteStats` **[UE5 only]** | Nanite cluster/triangle/instance stats on screen (`NaniteStats list` for other raster passes, `NaniteStats off` to hide) |
+| `stat nanite` **[UE5 only]** | Nanite raster/shading bin counts and culling contexts |
+| `r.LumenScene.DumpStats 1` **[UE5 only]** | Writes surface cache usage and Lumen scene size to the log once (there is no `stat lumen`; pass costs are in `stat gpu`) |
+| `r.Shadow.Virtual.ShowStats 1` **[UE5 only]** | VSM page statistics on screen (there is no `stat virtualshadowmaps`; the CVar is named `r.Shadow.Virtual.Stats.Visible` in **[UE5.7+]**) |
+| `stat d3d12raytracing`; **[UE5.5+]** also `stat raytracinggeometry` | Ray tracing pipelines, acceleration structure counts and geometry (when RT enabled) |
 | `stat initviews` | Visibility culling stats: frustum, occlusion, precomputed |
-| `ProfileGPU` | Opens GPU Visualizer (or Ctrl+Shift+,) |
+| `ProfileGPU` | One-frame GPU pass breakdown (or Ctrl+Shift+,): prints to the Output Log and opens the GPU Visualizer window (`r.ProfileGPU.ShowUI`, on by default; the window is missing only in UE5.6.0) |
 | `Memreport -full` | Dumps `.memreport` to `Saved/Profiling/MemReports/` |
 | `obj list` | Lists all loaded UObjects by class with memory |
 
@@ -177,15 +180,15 @@ Access via the Viewport dropdown (Lit → select mode) or the `viewmode` console
 | Nanite Visualization → Triangles **[UE5 only]** | Triangle density per screen area |
 | Nanite Visualization → Clusters **[UE5 only]** | Cluster allocation visualization |
 | Lumen → Surface Cache **[UE5 only]** | Pink = no coverage; yellow = culled |
-| Lumen → Card Placement **[UE5 only]** | Lumen card orientation debug |
-| Virtual Shadow Map → Page Allocation **[UE5 only]** | Green = cached pages, red = new page allocations |
+| `r.Lumen.Visualize.CardPlacement 1` (CVar, not a view mode) **[UE5 only]** | Lumen card placement debug |
+| Virtual Shadow Map → Cached Page **[UE5 only]** | Green = cached, red = uncached, blue = only the static page is cached |
 | Substrate Visualization **[UE5.3+ only]** | Substrate material layer breakdown |
 
 ---
 
 ### Unreal Engine Profiler (Session Frontend) **(UE4 + UE5 — Legacy)**
 
-The Session Frontend (`Window > Developer Tools > Session Frontend`) includes a CPU profiler with flame graph, stat capture, and remote session support. In UE5 this tool is superseded by Unreal Insights and receives minimal development. The Session Frontend profiler requires a networked editor session; it cannot profile standalone packaged builds. Use it only if Insights is unavailable or for quick in-editor investigations. For any serious performance work, use Unreal Insights.
+The Session Frontend (`Window > Developer Tools > Session Frontend`) includes a CPU profiler with flame graph, stat capture, and remote session support. In UE5 this tool is superseded by Unreal Insights: it is deprecated since UE5.0, compiled out by default in **[UE5.3–5.6]** (unless you build with `UE_DEPRECATED_PROFILER_ENABLED=1`) and **[removed in UE5.7]**. The Session Frontend profiler requires a networked editor session; it cannot profile standalone packaged builds. Use it only if Insights is unavailable or for quick in-editor investigations. For any serious performance work, use Unreal Insights.
 
 ---
 
@@ -200,7 +203,7 @@ Open with `ProfileGPU` console command or `Ctrl+Shift+,`. Displays GPU time per 
 - `Nanite` **[UE5 only]** — Nanite rasterize, classify, shadow depth passes
 - `Lumen` **[UE5 only]** — screen probe gather, reflections, surface cache updates
 
-The milliseconds toggle (switch between GPU cycles and ms) is essential for platform comparison. UE5.6 unified the GPU Profiler — `stat gpu`, `ProfileGPU`, and Insights GPU track now share the same instrumentation stream.
+The Duration column can be shown in microseconds, milliseconds or seconds. UE5.6 unified the GPU Profiler — `stat gpu`, `ProfileGPU`, and Insights GPU track now share the same instrumentation stream. The GPU Visualizer window is missing in UE5.6.0; from UE5.6.1 it is back but shows only the graphics queue, while the Output Log also lists the compute queues. **[UE5.8+]** the log includes graphics-pipe wait times, and `r.ProfileGPU.TableFormatting 0` switches it to plain indentation.
 
 **GPU pass → likely problem reference** *(contributed by [Radosław Paszkowski](https://www.linkedin.com/in/rpaszkowski/); see also his LinkedIn posts on [UE5 optimization findings](https://www.linkedin.com/posts/rpaszkowski_while-optimizing-several-ue5-games-i-saw-ugcPost-7457688771589799936-07ac/) and [a common Unreal mistake](https://www.linkedin.com/posts/rpaszkowski_theres-one-simple-mistake-in-unreal-that-ugcPost-7419831119929487360-rM_R/))*
 
@@ -208,7 +211,7 @@ The main `stat gpu` / `ProfileGPU` passes that most often cause problems during 
 
 | Pass | Potential problem |
 |---|---|
-| Preprocess + Render Velocities | Too much geometry. Complex vertex shader (WPO). |
+| Prepass + Render Velocities | Too much geometry. Complex vertex shader (WPO). |
 | Composition BeforeBasePass | Many complex Decals. |
 | BasePass | Too much geometry. Complex pixel shader. |
 | Postprocessing | Custom post-processes are the usual suspect; otherwise too many post-processes or bad settings. |
@@ -217,7 +220,7 @@ The main `stat gpu` / `ProfileGPU` passes that most often cause problems during 
 | Translucency | Too much translucency. Reduce the count or move translucency to a different point in the rendering pipeline (before the upscaler). |
 | Niagara GPU Simulation | Too many particles or particles too complex. |
 | Lights | Too many lights or reflection captures. |
-| ShadowDepths + Shadows | Too many shadow-casting lights and too many shadow-casting objects. Attenuation too large on lights (better to uncheck `Use Inverted Squared Falloff`). VSM invalidations coming from WPO or Skeletal Meshes. |
+| ShadowDepths + Shadows | Too many shadow-casting lights and too many shadow-casting objects. Attenuation too large on lights (better to uncheck `Use Inverse Squared Falloff`). VSM invalidations coming from WPO or Skeletal Meshes. |
 | Composition PreLighting | If expensive, it's mostly Decals with AO and/or Emissive (**IMPORTANT!** Static Switches don't help here — decals still render in this pass as long as *anything* is connected to AO or Emissive). |
 | SubsurfaceScattering | Expensive SSS — reduce the number of objects with SSS or lower the settings. |
 | Translucent Lighting | Many lights with Translucent Lighting, or the Translucency Lighting Volume resolution setting. |
@@ -228,7 +231,7 @@ The main `stat gpu` / `ProfileGPU` passes that most often cause problems during 
 | TAA/TSR/Upscalers | Sometimes they are just expensive, but often the settings/presets can be tuned down — check the documentation. |
 | InitViews + Occlusion Tests | Too many objects / too much geometry. |
 
-For capture-level debugging, enable the **RenderDoc** plugin (restart required), then use the RenderDoc toolbar button to capture a frame. RenderDoc exposes per-draw-call shaders, resource states, and timing unavailable from the in-engine visualizer. With D3D12, set `r.ShowMaterialDrawEvents 0` before capturing to eliminate GPU marker overhead from skewing timing ([AMD GPUOpen — Unreal Engine Performance Guide](https://gpuopen.com/learn/unreal-engine-performance-guide/)).
+For capture-level debugging, enable the **RenderDoc** plugin (restart required; from **[UE5.2+]** it is on by default, but loads only if you launch with `-AttachRenderDoc` or turn on `renderdoc.AutoAttach` in the plugin settings), then use the RenderDoc toolbar button to capture a frame. RenderDoc exposes per-draw-call shaders, resource states, and timing unavailable from the in-engine visualizer. With D3D12, set `r.ShowMaterialDrawEvents 0` before capturing to eliminate GPU marker overhead from skewing timing ([AMD GPUOpen — Unreal Engine Performance Guide](https://gpuopen.com/learn/unreal-engine-performance-guide/)).
 
 **Alternatives [UE4 + UE5]:**
 - PIX (Microsoft) — D3D12 captures, GPU timeline, shader debugging
@@ -237,8 +240,8 @@ For capture-level debugging, enable the **RenderDoc** plugin (restart required),
 
 ---
 
-### Unreal Insights **(UE4.21+, primary tool in UE5)**
-Unreal Insights is not just a viewer for frame times. It is a post-mortem analysis system built on a streaming binary protocol called Trace, which records structured events into `.utrace` files that can be analyzed offline or in real time. Unlike the classic `stat` system — which paints numbers onto the viewport and is limited to Development builds — Insights is available in every configuration including Test, and can be enabled in Shipping with a single define. For an indie team shipping on Steam, that distinction matters enormously: your published build and your profiling build can be nearly identical.
+### Unreal Insights **(UE4.23+, primary tool in UE5)**
+Unreal Insights is not just a viewer for frame times. It is a post-mortem analysis system built on a streaming binary protocol called Trace, which records structured events into `.utrace` files that can be analyzed offline or in real time. Unlike the classic `stat` system — which paints numbers onto the viewport and is limited to Development builds — Insights is available in every configuration including Test, and up to UE5.4 can be enabled in Shipping with a single define (**[UE5.5+]** blocks full tracing in Shipping with a `static_assert`; only an experimental minimal trace is allowed there. **[UE5.7+]** You can bypass the check by defining `UE_TRACE_FULL_SHIPPING_ENABLED_UNSUPPORTED`, at your own risk). For an indie team shipping on Steam, that distinction matters enormously: your published build and your profiling build can be nearly identical.
 
 The architecture separates concerns cleanly. A lightweight runtime component (TraceLog) emits binary events over a TCP connection or directly to disk with minimal overhead. A separate process, `UnrealTraceServer`, records and stores those events. The Insights frontend application reads stored sessions and renders the analysis UI. This means your game instance, your profiling data store, and your analysis tool can all run on different machines — critical for headless server profiling in CI/CD pipelines.
 
@@ -262,7 +265,7 @@ Engine\Binaries\Win64\UnrealTraceServer.exe
 
 The server stores its configuration and log files at `%LOCALAPPDATA%\UnrealEngine\Common\UnrealTrace` on Windows, and `~/UnrealEngine/UnrealTrace` on macOS/Linux. You can redirect where trace files land by opening Insights, clicking the "Manage store settings" dropdown, and using "Set Trace Store directory." The old directory is automatically added as a watch folder, so existing sessions remain accessible ([Epic Unreal Insights docs](https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-insights-in-unreal-engine)).
 
-For multi-machine setups — a common pattern when profiling a dedicated server — run `UnrealTraceServer.exe` on your analysis PC, then pass the recorder port explicitly to the game instance:
+For multi-machine setups — a common pattern when profiling a dedicated server — run `UnrealTraceServer.exe` on your analysis PC, then pass the address of that PC to the game instance (the port is always 1981 in UE5, 1980 in UE4; only **[UE5.6+]** also accepts `host:port`):
 
 ```ini
 YourServer-Win64-Test.exe -tracehost=192.168.1.100
@@ -280,14 +283,14 @@ To cap trace size during automated CI captures, use a duration-bounded capture:
 -trace=cpu,frame,gpu,bookmark -tracefile=C:\Traces\build_1234.utrace
 ```
 
-Then issue `Trace.Stop` from a console command triggered at a known frame count, or use `-benchmarkseconds=N` with `-ExitAfterCsvProfiling` for automation scripts ([Intel UE5 Optimization Guide Chapter 2](https://www.intel.com/content/www/us/en/developer/articles/technical/unreal-engine-optimization-chapter-2.html)).
+Then issue `Trace.Stop` from a console command triggered at a known frame count, or launch with `-seconds=N`, which exits the game after N seconds (`-benchmarkseconds=N` is only read together with `-benchmark`; `-ExitAfterCsvProfiling` belongs to CSV captures started with `-csvCaptureFrames=N`) ([Intel UE5 Optimization Guide Chapter 2](https://www.intel.com/content/www/us/en/developer/articles/technical/unreal-engine-optimization-chapter-2.html)).
 
-##### Late-Attach with `Trace.SendTo` and `-tracehost=`
+##### Late-Attach with `Trace.Send` and `-tracehost=`
 
-If you forgot to start a trace before launching a game instance, you can attach without restarting. From the in-game console, run:
+If you forgot to start a trace before launching a game instance, you can attach without restarting. From the in-game console, run (**[UE5 only]**, UE4.27 has no `Trace.Send`):
 
 ```
-Trace.SendTo 127.0.0.1 cpu,frame,gpu,bookmark
+Trace.Send 127.0.0.1 cpu,frame,gpu,bookmark
 ```
 
 This tells the already-running instance to begin emitting the specified channels to the local trace server. The trace will start from the current moment — you cannot retroactively recover pre-attach data. For a game already running on a remote machine, replace `127.0.0.1` with the IP of the machine running `UnrealTraceServer.exe`. The alternative to late-attach is to always launch with `-trace=` on the command line, which begins tracing from process startup ([Unreal Engine Community Wiki — Profiling with Unreal Insights](https://unrealcommunity.wiki/profiling-with-unreal-insights-ilad24y4)).
@@ -298,7 +301,7 @@ This tells the already-running instance to begin emitting the specified channels
 
 ##### Default Channels
 
-When you pass `-trace` on the command line without channel arguments, or click "Start Trace" from the editor status bar without customization, the engine uses the "default" channel set. In UE5 this covers the essentials needed for CPU timing: `cpu`, `frame`, `log`, `bookmark`, and `counters`. It does not include `gpu`, `memory`, `net`, or `animation` by default — those require explicit opt-in. The difference between minimal and full traces is an order of magnitude in both overhead and file size.
+When you pass `-trace` on the command line without channel arguments, or click "Start Trace" from the editor status bar without customization, the engine uses the "default" channel set. In UE5 this is `cpu`, `gpu`, `frame`, `log` and `bookmark`, plus `screenshot` **[UE5.2+]** and `region` **[UE5.3+]**. It does not include `counters`, `memory`, `net`, or `animation` by default — those require explicit opt-in. The difference between minimal and full traces is an order of magnitude in both overhead and file size.
 
 | Channel | What it captures | Relative overhead |
 |---------|-----------------|-------------------|
@@ -307,16 +310,18 @@ When you pass `-trace` on the command line without channel arguments, or click "
 | `bookmark` | Named bookmarks from `TRACE_BOOKMARK` | Minimal |
 | `counters` | Integer/float counter time series | Low |
 | `log` | UE log output | Low |
-| `gpu` | GPU hardware timestamps (DX12/Vulkan) | Low–Medium |
+| `gpu` | GPU hardware timestamps (DX11/DX12/Vulkan) | Low–Medium |
 | `loadtime` | Asset loading durations | Low |
 | `rendercommands` | Render command buffer | Medium |
 | `rhicommands` | RHI command buffer events | Medium |
 | `object` | UObject create/destroy events | Medium |
 | `net` | Network replication packets | Medium (with `-NetTrace=1`) |
-| `animation` | Animation graph state and poses | Medium–High |
+| `animation` | Animation graph state and poses (**[UE5.4+]** not in Test builds) | Medium–High |
 | `memory` | Full allocation trace (all allocs/frees) | **Very High** |
-| `assetmetadata` | Asset name metadata for memory | Medium |
+| `assetmetadata` **[UE5.1+]** | Asset name metadata for memory | Medium |
 | `task` | Task Graph scheduling and dependencies | Medium |
+
+Presets you can use in place of a list: `default`; `memory` (= `memtag,memalloc,callstack,module`); `memory_light` **[UE5.5+]** (= `memtag,memalloc`, no callstacks); and from `[Trace.ChannelPresets]` in `BaseEngine.ini`: `rendering`, `loading` **[UE5.4+]**, `taskgraph` and `contextswitching` **[UE5.5+]**. Add your own presets to that section in `DefaultEngine.ini`.
 
 ([Unreal Engine Community Wiki](https://unrealcommunity.wiki/profiling-with-unreal-insights-ilad24y4); [Intel UE5 Profiling Fundamentals](https://www.intel.com/content/www/us/en/developer/articles/technical/unreal-engine-optimization-profiling-fundamentals.html))
 
@@ -324,9 +329,9 @@ When you pass `-trace` on the command line without channel arguments, or click "
 
 Memory profiling has three levels of depth, each with increasing overhead:
 
-- **`memtag`** (enabled via `-trace=default,memtag` or the `memory` channel group): Captures per-LLM-tag totals at frame granularity. Suitable for tracking broad memory categories over time. Minimal runtime cost but compiled out of Test/Shipping unless you add `ALLOW_LOW_LEVEL_MEM_TRACKER_IN_TEST=1` to your `.Target.cs`.
+- **`memtag`** (enabled via `-trace=default,memtag` or the `memory` channel group): Captures per-LLM-tag totals at frame granularity. Suitable for tracking broad memory categories over time. Minimal runtime cost, but compiled out of Shipping, and before UE5.6 also out of Test unless you add `ALLOW_LOW_LEVEL_MEM_TRACKER_IN_TEST=1` to your `.Target.cs`.
 
-- **`memory`** (full allocation trace): Captures every `malloc`, `realloc`, and `free` with a call stack. This is essential for leak hunting but adds significant CPU overhead and generates traces that can exceed 10 GB for long sessions. The `MarkerSamplePeriod` setting in `MemoryAllocationTrace.cpp` defaults to emitting a timestamp every 4096 allocation/free events; set it to 0 for per-event granularity (much larger files) ([Epic Memory Insights docs](https://dev.epicgames.com/documentation/en-us/unreal-engine/memory-insights-in-unreal-engine)).
+- **`memory`** (full allocation trace): Captures every `malloc`, `realloc`, and `free` with a call stack. This is essential for leak hunting but adds significant CPU overhead and generates traces that can exceed 10 GB for long sessions. The `MarkerSamplePeriod` constant in `MemoryTrace.cpp` (engine rebuild needed) defaults to emitting a timestamp every 4096 allocation/free events; set it to 0 for per-event granularity (much larger files) ([Epic Memory Insights docs](https://dev.epicgames.com/documentation/en-us/unreal-engine/memory-insights-in-unreal-engine)).
 
 - **`assetmetadata`**: Works alongside `memory` to attach asset package names to allocations. Required for the "Asset (Package)" grouping preset in Memory Insights. Combined command line: `-trace=default,memory,metadata,assetmetadata`.
 
@@ -334,7 +339,7 @@ The memory trace channel **must be active from process start** — you cannot re
 
 ##### GPU Channel Limitations
 
-The `gpu` channel captures GPU hardware timestamps and requires D3D12 or Vulkan with timestamp query support. A common gotcha: on some NVIDIA and AMD driver versions, the GPU track appears empty or shows only a flat line. If the GPU track is missing, check that you are not running in D3D11 mode (`-dx11` disables GPU timestamps), that your driver supports timestamp queries, and that you are running a Test or Development build (not Editor-only PIE). As of UE 5.6, GPU profiling in Insights was substantially improved with the GPU Profiler 2.0, which unifies `stat gpu`, `ProfileGPU`, and Insights GPU data into a single stream ([Tom Looman — UE 5.6 Performance Highlights](https://tomlooman.com/unreal-engine-5-6-performance-highlights/)).
+The `gpu` channel captures GPU hardware timestamps and requires an RHI with timestamp query support (D3D11, D3D12 or Vulkan). A common gotcha: on some NVIDIA and AMD driver versions, the GPU track appears empty or shows only a flat line. If the GPU track is missing, check that the `gpu` channel is enabled, that your driver supports timestamp queries, and that you are running a Test or Development build (not Editor-only PIE). As of UE 5.6, GPU profiling in Insights was substantially improved with the GPU Profiler 2.0, which unifies `stat gpu`, `ProfileGPU`, and Insights GPU data into a single stream ([Tom Looman — UE 5.6 Performance Highlights](https://tomlooman.com/unreal-engine-5-6-performance-highlights/)).
 
 ##### Custom Channel Creation in C++
 
@@ -342,7 +347,7 @@ You can gate your custom trace events behind a named channel. Declare a channel 
 
 ```cpp
 // MyModule.h
-UE_TRACE_CHANNEL_EXTERN(MyGameChannel, ENGINE_API);
+UE_TRACE_CHANNEL_EXTERN(MyGameChannel, MYGAME_API);  // your own module's API macro
 ```
 
 Define it in the corresponding `.cpp`:
@@ -370,15 +375,15 @@ Or on the command line:
 -trace=cpu,frame,MyGameChannel
 ```
 
-Events can be gated on multiple channels simultaneously using bitwise OR: `UE_TRACE_LOG(MyLogger, MyEvent, MyGameChannel|cpu)` emits only if both channels are active ([Epic Developer Guide to Tracing](https://dev.epicgames.com/documentation/en-us/unreal-engine/developer-guide-to-tracing-in-unreal-engine)).
+Events can be gated on multiple channels simultaneously using bitwise OR: `UE_TRACE_LOG(MyLogger, MyEvent, MyGameChannel|CpuChannel)` emits only if both channels are active ([Epic Developer Guide to Tracing](https://dev.epicgames.com/documentation/en-us/unreal-engine/developer-guide-to-tracing-in-unreal-engine)).
 
 ##### The `Trace.Enable` / `Trace.Status` / `Trace.Stop` Workflow
 
-The three most useful Trace console commands during a live session:
+The three most useful Trace console commands during a live session (**[UE5 only]**; UE4.27 has just `Trace.Start`, which records to a file, and `Trace.Stop`):
 
 ```
 Trace.Status            — prints which channels are active and where data is going
-Trace.Enable gpu,memory — enables additional channels on an already-running trace
+Trace.Enable gpu,loadtime — enables additional channels on an already-running trace (memory channels are startup-only and get rejected)
 Trace.Stop              — finalizes and closes the trace file
 ```
 
@@ -386,7 +391,7 @@ Use `Trace.Status` first whenever Insights shows an empty or unexpected trace �
 
 ##### `-trace=...` Command Line vs In-Editor Toggle
 
-The command line argument is evaluated at startup before any gameplay systems initialize, making it the correct place to specify channels that must be active from frame zero (especially `memory` and `loadtime`). The in-editor toggle via the status bar toolbar widget in UE5 starts the trace after the editor is already running — fine for CPU timing investigations, but will miss any allocations that occurred during module loading. For packaged builds, always use the command line or the `-ExecCmds="Trace.Start cpu,frame,gpu"` pattern if you want to defer the trace start.
+The command line argument is evaluated at startup before any gameplay systems initialize, making it the correct place to specify channels that must be active from frame zero (especially `memory` and `loadtime`). The in-editor toggle via the status bar toolbar widget in UE5 starts the trace after the editor is already running — fine for CPU timing investigations, but will miss any allocations that occurred during module loading. For packaged builds, always use the command line or the `-ExecCmds="Trace.File default"` pattern if you want to defer the trace start. `-ExecCmds` splits on commas, so pass a channel preset there, not a comma-separated list.
 
 ##### Bookmark Channel and `TRACE_BOOKMARK` Macro
 
@@ -396,7 +401,7 @@ Bookmarks are zero-overhead markers that appear as vertical lines in the Timing 
 TRACE_BOOKMARK(TEXT("LevelStream::StartLoad::%s"), *LevelName.ToString());
 ```
 
-The `bookmark` channel carries these events and has near-zero overhead. A community-recommended pattern from [Reddit r/unrealengine](https://www.reddit.com/r/unrealengine/comments/1cacdpe/best_resource_for_learning_how_to_use_and/) is to add bookmarks at every major game state transition so that when you see a spike in a trace, you can immediately identify which phase of gameplay it belongs to.
+The `bookmark` channel carries these events and has near-zero overhead. A community-recommended pattern from [Reddit r/unrealengine](https://www.reddit.com/r/unrealengine/comments/1cacdpe/best_resource_for_learning_how_to_use_and/) is to add bookmarks at every major game state transition so that when you see a spike in a trace, you can immediately identify which phase of gameplay it belongs to. **[UE5.8+]** You can also add annotations (point, range or event) afterwards inside Insights; they are saved in a sidecar `.ini` file you can share with the team.
 
 ---
 
@@ -411,33 +416,34 @@ The correct build hierarchy for profiling, from least accurate to most accurate:
 1. Editor PIE — only for rapid iteration and catching obvious regressions
 2. Standalone launch (Play > Standalone Game in UE5) — removes some editor overhead, but still runs with Development optimizations
 3. Development packaged build — full packaged build, Development config, all optimizations enabled
-4. **Test packaged build** — identical to Shipping in terms of optimizations, but with Insights, stat named events, and logging enabled; this is the gold standard
+4. **Test packaged build** — identical to Shipping in terms of optimizations, but Insights works, and stat named events and logging can be switched on (see below); this is the gold standard
 
 ##### The "Always Profile in Test Build" Rule
 
-Test builds strip out STATS groups, debug draw calls, and PIE bookkeeping but retain the trace infrastructure. To enable additional profiling features in your `.Target.cs`:
+Test builds strip out STATS groups, debug draw calls, and PIE bookkeeping but retain the trace infrastructure. You need a source-built engine for this: the Epic Games Launcher version cannot build the Test configuration, so with it use a packaged Development build instead. To enable additional profiling features in your `.Target.cs`:
 
 ```cpp
 bool bIsTest = Target.Configuration == UnrealTargetConfiguration.Test;
 if (bIsTest)
 {
-    bAllowProfileGPUInTest = true;          // enables ProfileGPU and GPU markers
+    bAllowProfileGPUInTest = true;          // ProfileGPU and GPU markers; UE5.3+ (older: add the define ALLOW_PROFILEGPU_IN_TEST=1)
     bUseLoggingInShipping = true;           // enables log-to-file
+    // The next two are already the default in Test from UE5.7
     GlobalDefinitions.Add("ENABLE_STATNAMEDEVENTS=1");
     GlobalDefinitions.Add("ENABLE_STATNAMEDEVENTS_UOBJECT=1");
-    // Optional: full LLM in Test
+    // Optional: full LLM in Test (already the default from UE5.6)
     // GlobalDefinitions.Add("ALLOW_LOW_LEVEL_MEM_TRACKER_IN_TEST=1");
 }
 ```
 
 ([Intel UE5 Profiling Fundamentals](https://www.intel.com/content/www/us/en/developer/articles/technical/unreal-engine-optimization-profiling-fundamentals.html))
 
-##### Targeted Captures with `Trace.Start` / `Trace.Stop`
+##### Targeted Captures with `Trace.File` / `Trace.Stop`
 
-For steady-state profiling of a specific gameplay moment, use the console to start and stop the trace around the relevant window rather than recording from startup. Connect to the game via the Insights Connection tab (port 1985), confirm `Trace.Status` shows a live connection, then:
+For steady-state profiling of a specific gameplay moment, use the console to start and stop the trace around the relevant window rather than recording from startup. No Insights connection is needed (the Connection tab starts a trace of its own, and a second start then fails with "already tracing"). Confirm with `Trace.Status` that nothing is being traced yet, then:
 
 ```
-Trace.Start cpu,frame,gpu,bookmark
+Trace.File cpu,frame,gpu,bookmark   // Trace.Start is the older name, deprecated since UE5.0
 // ... play the scenario you want to profile ...
 Trace.Stop
 ```
@@ -445,7 +451,8 @@ Trace.Stop
 This produces a small, focused trace that is much faster to analyze than a 10-minute session dump. For automated testing, drive this via `-ExecCmds`:
 
 ```ini
-YourGame-Win64-Test.exe -ExecCmds="Trace.Start cpu,frame,gpu" -tracefile=C:\Perf\focused.utrace
+# -ExecCmds splits on commas: use a channel preset, and give the path to Trace.File instead of -tracefile=
+YourGame-Win64-Test.exe -ExecCmds="Trace.File C:/Perf/focused.utrace default"
 ```
 
 ##### Capturing the First 60 Seconds vs Steady-State
@@ -469,7 +476,7 @@ From the Insights frontend: Connection tab → enter the game instance IP and po
 
 ##### Trace.RegionBegin / Trace.RegionEnd (UE5.3+) — Tagging Multi-Frame Regions
 
-Regions mark a named span that can cross frame boundaries and appear as a dedicated track in Timing Insights. This is useful for tagging specific scenarios (a combat encounter, a level stream) for later comparison:
+Regions mark a named span that can cross frame boundaries and appear as a dedicated track in Timing Insights. This is useful for tagging specific scenarios (a combat encounter, a level stream) for later comparison (the console commands need **[UE5.5+]**):
 
 ```
 Trace.RegionBegin BossArena
@@ -485,11 +492,11 @@ uint64 RegionId = TRACE_BEGIN_REGION_WITH_ID(TEXT("BossArena"));
 TRACE_END_REGION_WITH_ID(RegionId);
 ```
 
-In Blueprints: "Trace Mark Region Start" / "Trace Mark Region End" nodes. Regions are especially powerful for automated comparison: the Insights CLI can export timer statistics scoped to a named region:
+In Blueprints: "Trace Mark Region Start" / "Trace Mark Region End" nodes. Regions need the `region` channel **[UE5.3+]** (part of the default preset). The `Trace.RegionBegin` / `Trace.RegionEnd` console commands and the `_WITH_ID` macros need **[UE5.5+]**; UE5.3–5.4 only have `TRACE_BEGIN_REGION(Name)` / `TRACE_END_REGION(Name)`. **[UE5.6+]** the C++ macros take an optional second parameter, a category you can filter and group by in Insights. Regions are especially powerful for automated comparison: the Insights CLI can export timer statistics scoped to a named region:
 
 ```ini
 UnrealInsights.exe -AutoQuit -NoUI -OpenTraceFile="capture.utrace" ^
-  -ExecOnAnalysisCompleteCmd="TimingInsights.ExportTimerStatistics results.csv -region=BossArena -threads=GPU"
+  -ExecOnAnalysisCompleteCmd="TimingInsights.ExportTimerStatistics results.csv -region=BossArena -threads=GPU*"
 ```
 
 ([Intel UE5 Optimization Guide Chapter 2](https://www.intel.com/content/www/us/en/developer/articles/technical/unreal-engine-optimization-chapter-2.html))
@@ -502,7 +509,7 @@ UnrealInsights.exe -AutoQuit -NoUI -OpenTraceFile="capture.utrace" ^
 
 The Timing panel is the core of CPU Insights. It shows horizontal bars for each thread, stacked vertically, where each bar represents a named scope and its width represents duration. You read it left-to-right (time), top-to-bottom (nesting depth). A wide parent bar with one narrow child means the work is spread across many anonymous calls that are not individually instrumented — a signal to add more `TRACE_CPUPROFILER_EVENT_SCOPE` markers. A wide parent bar with one child that is nearly as wide means a single bottleneck function.
 
-The Frame panel at the top shows every frame as a colored bar: green for on-budget, yellow for 33% over budget, red for 100% over budget. Click a spike to zoom the Timing panel to that frame. This is the correct entry point for every profiling session: find the worst frames first, not the most recent frames.
+The Frame panel at the top shows every frame as a colored bar: green up to 16.7 ms, yellow up to 33.3 ms, red above that. These are 60/30 FPS defaults, not your project's budget; **[UE5.5+]** right-click the panel → Setup Thresholds to change them. Click a spike to zoom the Timing panel to that frame. This is the correct entry point for every profiling session: find the worst frames first, not the most recent frames.
 
 ##### Aggregation Panel, Sorting, and Filters
 
@@ -515,7 +522,7 @@ A typical UE5 game produces dozens of threads in the trace. The actionable ones 
 - **GameThread** — executes actor ticks, Blueprints, physics, input, networking receive. This is where most gameplay code runs.
 - **RenderThread** — builds render commands, submits draw calls, drives Lumen and Nanite CPU-side work. In UE5, this is often the thread that bottlenecks with complex scenes.
 - **RHIThread** — translates Unreal's render commands into D3D12/Vulkan API calls. On modern hardware this is pipelined; stalls here indicate command buffer management issues.
-- **TaskGraph workers** — labeled `TaskGraphThreadBP`, used for async tasks like animation updates, physics cloth, and Niagara.
+- **TaskGraph workers** — labeled `Foreground Worker` / `Background Worker` in UE5 (`TaskGraphThread*` in UE4), used for async tasks like animation updates, physics cloth, and Niagara.
 
 The filter icon in the Timing panel lets you show/hide individual thread tracks. For Game Thread analysis, hide everything else — the visual noise from dozens of TaskGraph threads makes the Game Thread nearly invisible by default ([Unreal Fest 2024 — Optimizing the Game Thread](https://www.youtube.com/watch?v=KxREK-DYu70)).
 
@@ -539,7 +546,7 @@ The most common misdiagnosis in UE5 profiling: the Render Thread has a long idle
 
 ##### Filtering by Event Name, Regex
 
-In the Timers tab search box, type a partial name to filter the list. The search supports substring matching. For flame graph filtering, right-click any event → "Filter by name" to dim all events that do not match. This is useful when looking for all instances of a specific Blueprint function across the entire session.
+In the Timers tab search box, type a partial name to filter the list. The search supports substring matching. For flame graph filtering, use the Timing view's **Quick Find...** command (Ctrl+F), which finds or filters events by timer name and other conditions. This is useful when looking for all instances of a specific Blueprint function across the entire session.
 
 ##### Comparing Two Captures Side by Side
 
@@ -551,7 +558,7 @@ Insights does not natively support side-by-side comparison within the same windo
 
 ##### SCOPE_CYCLE_COUNTER (Stats System)
 
-The classic instrumentation macro, part of the Stats System. Requires a prior declaration and shows up in both the in-game `stat` overlay and in Insights (when the `cpu` channel is active):
+The classic instrumentation macro, part of the Stats System. Requires a prior declaration and shows up in the in-game `stat` overlay. It reaches Insights only when named events are on (`-statnamedevents` or `stat namedevents`) together with the `cpu` channel:
 
 ```cpp
 // At file scope
@@ -585,11 +592,11 @@ void UMyComponent::DoWork()
 }
 ```
 
-The `_STR` variant accepts a static string literal with runtime dynamic naming via the dynamic string variant — use static strings whenever possible, as dynamic strings carry extra memory and CPU cost. These events appear in the `cpu` Timing track and require the `cpu` channel to be enabled ([Epic Developer Guide to Tracing](https://dev.epicgames.com/documentation/en-us/unreal-engine/developer-guide-to-tracing-in-unreal-engine)).
+The `_STR` variant accepts a static string literal; for names built at runtime use `TRACE_CPUPROFILER_EVENT_SCOPE_TEXT(*Name)` — use static strings whenever possible, as dynamic strings carry extra memory and CPU cost. These events appear in the `cpu` Timing track and require the `cpu` channel to be enabled ([Epic Developer Guide to Tracing](https://dev.epicgames.com/documentation/en-us/unreal-engine/developer-guide-to-tracing-in-unreal-engine)).
 
 ##### SCOPED_NAMED_EVENT — Overhead Warning
 
-`SCOPED_NAMED_EVENT` is the correct macro when you need an event that is visible in both Insights AND in external GPU frame debuggers (RenderDoc, PIX, Nsight) as a CPU-side annotation. However, it carries significantly more overhead than `TRACE_CPUPROFILER_EVENT_SCOPE` — [Tom Looman documents](https://tomlooman.com/unreal-engine-profiling-stat-commands/) reports from developers of up to 20% added frame time when enabled broadly. Never leave `SCOPED_NAMED_EVENT` in hot paths in production. It is activated either by:
+`SCOPED_NAMED_EVENT` is the correct macro when you need an event that is visible in both Insights AND in external GPU frame debuggers (RenderDoc, PIX, Nsight) as a CPU-side annotation. However, it carries significantly more overhead than `TRACE_CPUPROFILER_EVENT_SCOPE` — [Tom Looman documents](https://tomlooman.com/unreal-engine-profiling-stat-commands/) reports from developers of up to 20% added frame time when enabled broadly. Never leave `SCOPED_NAMED_EVENT` in hot paths in production. In Insights it appears as soon as the `cpu` channel is on. The switches below additionally turn the engine's stat scopes and per-UObject names into named events:
 
 ```ini
 -statnamedevents           # command line
@@ -621,7 +628,7 @@ void UMySystem::Initialize()
 }
 ```
 
-LLM adds 21 bytes per live allocation (pointer, size, tag, hash key) and can add 100 MB+ of overhead for large games. It is compiled out entirely in Test and Shipping unless you explicitly enable it with `ALLOW_LOW_LEVEL_MEM_TRACKER_IN_TEST=1` in your Target.cs. The investment is worthwhile when hunting down memory regressions between builds ([Epic LLM docs](https://dev.epicgames.com/documentation/en-us/unreal-engine/using-the-low-level-memory-tracker-in-unreal-engine)).
+LLM adds 21 bytes per live allocation (pointer, size, tag, hash key) and can add 100 MB+ of overhead for large games. It is compiled out of Shipping, and before UE5.6 also out of Test unless you enable it with `ALLOW_LOW_LEVEL_MEM_TRACKER_IN_TEST=1` in your Target.cs (**[UE5.6+]** has it in Test by default). The investment is worthwhile when hunting down memory regressions between builds ([Epic LLM docs](https://dev.epicgames.com/documentation/en-us/unreal-engine/using-the-low-level-memory-tracker-in-unreal-engine)).
 
 ##### Custom Counters: TRACE_INT_VALUE / TRACE_FLOAT_VALUE
 
@@ -649,7 +656,7 @@ UE_TRACE_CHANNEL(MyGameChannel);
 
 UE_TRACE_EVENT_BEGIN(MyLogger, SpawnEvent)
     UE_TRACE_EVENT_FIELD(uint32, ActorId)
-    UE_TRACE_EVENT_FIELD(Trace::WideString, ActorClass)
+    UE_TRACE_EVENT_FIELD(UE::Trace::WideString, ActorClass)
 UE_TRACE_EVENT_END()
 
 void LogActorSpawned(uint32 Id, const FString& ClassName)
@@ -690,16 +697,18 @@ Key built-in LLM tags visible in the Memory Insights graphs:
 |-----|---------------|
 | `UObject` | All UObject-derived allocations |
 | `StaticMesh` | Static mesh render data |
-| `RHI` | GPU-side render resources (textures, buffers) |
+| `Textures`, `Meshes`, `RHIMisc` | GPU-side render resources (textures, vertex/index buffers, other RHI allocations) |
 | `Audio` | Audio system buffers |
 | `RenderTargets` | Render target allocations |
 | `SceneRender` | Per-frame render scene data |
 | `EngineMisc` | Engine allocations not in other categories |
-| `TaskGraphTasksMisc` | Task graph overhead |
+| `TaskGraphMiscTasks` | Task graph overhead |
 
 Custom tags defined with `LLM_DEFINE_TAG` appear alongside built-in tags after enabling `-LLM`. Use the LLM Tags panel in Memory Insights to show/hide categories, group them, or assign custom colors.
 
 ##### Snapshots: Trace.SnapshotFile vs Memreport
+
+`Trace.SnapshotFile [Path]` **[UE5.1+]** writes the in-memory tail of the trace (the last few seconds of enabled channels) to a `.utrace`, which is ideal for "it just hitched" moments; enlarge the buffer with `-tracetailmb=N`. **[UE5.8+]** `snapshothitches -start` / `-stop` does this automatically: every detected hitch saves a trace snapshot and a screenshot to `Saved/Profiling/Hitches` (some stat group must be active).
 
 To capture a memory state at a specific moment without running a full allocation trace session, use `Memreport` from the in-game console:
 
@@ -707,13 +716,13 @@ To capture a memory state at a specific moment without running a full allocation
 Memreport -full
 ```
 
-This writes a text report to `Saved/Profiling/MemReports/` listing UObject counts, asset memory, and pool usage. It is fast and works in all build configurations but gives only a static snapshot with no callstack attribution. For callstack-accurate leak hunting, use the Memory Insights allocation trace with two region markers (before and after the suspected leak window) and use the "Memory Leaks" query rule in the Investigation panel ([Epic Memory Insights docs](https://dev.epicgames.com/documentation/en-us/unreal-engine/memory-insights-in-unreal-engine)).
+This writes a text report to `Saved/Profiling/MemReports/` listing UObject counts, asset memory, and pool usage. It is fast and works in every configuration except Shipping, but gives only a static snapshot with no callstack attribution. For callstack-accurate leak hunting, use the Memory Insights allocation trace with three time markers (A, B, C) around the suspected leak window and use the "Memory Leaks" query rule in the Investigation panel ([Epic Memory Insights docs](https://dev.epicgames.com/documentation/en-us/unreal-engine/memory-insights-in-unreal-engine)).
 
 ##### Finding Leaks: Comparing Snapshots
 
 The Memory Insights Investigation panel has a "Memory Leaks" query rule with three time points (A, B, C). It identifies allocations that were made between A and B but not freed before C. A practical workflow for detecting a level-transition leak:
 
-1. Start a memory trace from the main menu.
+1. Launch the game with `-trace=default,memory` and go to the main menu (the memory channels cannot be switched on later).
 2. Mark region A at the point of level-load-start.
 3. Mark region B when the level is fully loaded.
 4. Trigger the level transition (which should unload the level).
@@ -724,7 +733,7 @@ Any allocations in the result set are candidates for leak investigation. Right-c
 
 ##### The "Asset Memory by Category" View
 
-With `assetmetadata` tracing active, switch to the "Asset (Package)" preset grouping in Memory Insights. This breaks down allocations by package path and asset name, making it trivial to see which texture, mesh, or Blueprint is consuming the most memory. The Path Breakdown hierarchy further decomposes by LLM tag within each asset. This view has replaced the old `obj list` console command for most memory attribution tasks in UE5.
+With `assetmetadata` tracing active, switch to the "Asset (Package)" preset grouping in Memory Insights. This breaks down allocations by package path and asset name, making it trivial to see which texture, mesh, or Blueprint is consuming the most memory. The Path Breakdown hierarchy further decomposes by LLM tag within each asset. This view has replaced the old `obj list` console command for most memory attribution tasks in UE5. **[UE5.6+]** adds experimental per-asset LLM tracing with per-platform budgets; **[UE5.9+]** memory snapshots list every actor that references a package, not just the nearest one.
 
 ---
 
@@ -732,7 +741,7 @@ With `assetmetadata` tracing active, switch to the "Asset (Package)" preset grou
 
 ##### Capturing Replication
 
-Each game instance (server + clients) needs `-trace=net -NetTrace=1` to populate the Networking Insights tab. Set `-NetTrace=1` for baseline packet-level data; `-NetTrace=2` adds per-property tracking (higher overhead). When running in the editor:
+Each game instance (server + clients) needs `-trace=net -NetTrace=1` to populate the Networking Insights tab. `-NetTrace=1` already records packets, bunches, RPCs and per-property sizes; `-NetTrace=2` adds more verbose internals (higher overhead). When running in the editor:
 
 ```ini
 -NetTrace=1 -trace=net -tracehost=localhost
@@ -757,11 +766,11 @@ Sort the Net Stats panel by "Total Inclusive Size (bits)" to rank all replicated
 
 ##### Push Model Verification
 
-The Push Model optimization (`DOREPLIFETIME_WITH_PARAMS_FAST` with `ELifetimeCondition` and the `MARK_PROPERTY_DIRTY_FROM_NAME` API) requires `net.IsPushModelEnabled=1` in `DefaultEngine.ini` to be active. A subtle production bug: if a property is declared as Push Model but never explicitly marked dirty, it will replicate on initial replication only, then appear to replicate normally until the actor goes dormant and wakes up. In Networking Insights, this shows as a property that sends data on actor spawn but then goes silent — which may or may not be correct behavior for your game. Verify Push Model is working by checking that the property's bit contribution disappears between `MARK_PROPERTY_DIRTY_FROM_NAME` calls ([UE Issues tracker UE-226689](https://issues.unrealengine.com/issue/UE-226689)).
+The Push Model optimization (`DOREPLIFETIME_WITH_PARAMS_FAST` with `FDoRepLifetimeParams::bIsPushBased = true` and the `MARK_PROPERTY_DIRTY_FROM_NAME` API) requires `bWithPushModel = true` in your `.Target.cs` (needs a source-built engine; on by default only for Editor targets) and `net.IsPushModelEnabled=1` in `DefaultEngine.ini` to be active. A subtle production bug: if a property is declared as Push Model but never explicitly marked dirty, it replicates on initial replication and then stops updating; when the actor goes dormant and wakes up, the current value may be sent anyway, which hides the mistake. In Networking Insights, this shows as a property that sends data on actor spawn but then goes silent — which may or may not be correct behavior for your game. Verify Push Model is working by checking that the property's bit contribution disappears between `MARK_PROPERTY_DIRTY_FROM_NAME` calls ([UE Issues tracker UE-226689](https://issues.unrealengine.com/issue/UE-226689)).
 
 ##### Iris vs Generic Replication Captures
 
-Iris (enabled via `net.Iris.UseIrisReplication=1` in `DefaultEngine.ini`) replaces the default replication system's `NetBroadcastTickTime` with Iris-specific scopes like `FReplicationWriter_Write`. The Networking Insights view works identically for both systems. When analyzing Iris traces, watch for `FReplicationWriter_PrepareWrite` and `FReplicationWriter_FinishWrite` consuming more than expected — these wrap a per-frame temporary allocation that a [real-world analysis](https://bormor.dev/posts/iris-one-hundred-players/) showed to be 524 KB allocated and freed 101 times per frame at 100-player scale.
+Iris (enabled via the Iris plugin plus `net.Iris.UseIrisReplication=1` and `net.SubObjects.DefaultUseSubObjectReplicationList=1` in `DefaultEngine.ini`) replaces the default replication system's `NetBroadcastTickTime` with Iris-specific scopes like `FReplicationWriter_Write`. **[UE5.7+]** Iris is Beta and always compiled in, but still off by default. The Networking Insights view works identically for both systems. When analyzing Iris traces, watch for `FReplicationWriter_PrepareWrite` and `FReplicationWriter_FinishWrite` consuming more than expected — these wrap a per-frame temporary allocation that a [real-world analysis](https://bormor.dev/posts/iris-one-hundred-players/) showed to be 524 KB allocated and freed 101 times per frame at 100-player scale.
 
 ---
 
@@ -769,13 +778,13 @@ Iris (enabled via `net.Iris.UseIrisReplication=1` in `DefaultEngine.ini`) replac
 
 ##### Enabling Animation Insights
 
-Animation Insights requires two plugins: `Animation Insights` and `Trace Data Filtering`. Enable both in Edit > Plugins, restart the editor, then navigate to Tools > Profile > Animation Insights. The recommended trace channel combination is:
+Animation Insights needs the `Animation Insights` plugin; add `Insights Data Source Filters` if you want per-actor filtering. (`Trace Data Filtering` is deprecated in UE5.5 and **[removed in UE5.7]**; channel toggles moved to the Trace Control widget in the Session Frontend and to Live Trace Control in Insights.) Enable them in Edit > Plugins, restart the editor, then navigate to Tools > Profile > Animation Insights. The recommended trace channel combination is:
 
 ```ini
 -trace=cpu,frame,object,animation
 ```
 
-The `object` channel is required for actor tracking; `animation` carries the pose, graph, curve, and montage events. Toggle channel filters in the Trace Data Filtering panel to limit data to specific Actors or Components using Class Filters and User Filters (Blueprint-based filters for custom logic).
+The `object` channel is required for actor tracking; `animation` carries the pose, graph, curve, and montage events. **[UE5.4+]** The `animation` events are compiled out of Test builds, so capture them in the editor or in a packaged Development build. Use the source filters from `Insights Data Source Filters` to limit data to specific Actors or Components using Class Filters and User Filters (Blueprint-based filters for custom logic).
 
 ##### Skeletal Animation Cost Analysis
 
@@ -783,9 +792,11 @@ Animation Insights adds tracks per-Actor below the CPU thread view. Each actor w
 
 ##### Anim Graph Performance
 
-Animation Insights replaces the older `showdebug animation` text overlay with a visual timeline that can be scrubbed and reviewed post-capture. Key information visible in the Graph track includes which sub-graphs updated, the order of evaluation, and the time spent in each. Compare the Animation Blueprint eval time in Insights with the overall `USkeletalMeshComponent::TickAnimation` scope in the Game Thread view to understand what fraction of Game Thread budget animation consumes.
+Animation Insights replaces the older `showdebug animation` text overlay with a visual timeline that can be scrubbed and reviewed post-capture. Key information visible in the Graph track includes which sub-graphs updated, the order of evaluation, and the time spent in each. Compare the Animation Blueprint eval time in Insights with the overall `USkeletalMeshComponent_TickAnimation` scope in the Game Thread view to understand what fraction of Game Thread budget animation consumes.
 
 For projects with many characters, use Source Filtering to trace only specific Actors by class or name rather than all actors — this dramatically reduces trace size and overhead. Save filter presets for common investigation scenarios (player only, enemy archetype only) via the Filter Preset dropdown.
+
+**[UE5 only]** The same `Animation Insights` plugin also contains the **Rewind Debugger**: record PIE and scrub animation state in the editor, without opening a separate trace.
 
 ---
 
@@ -797,20 +808,20 @@ The `gpu` channel in Insights captures GPU hardware timestamp queries and presen
 
 - Pass names can be generic ("DrawMesh", "RenderScene") without the fine-grained sub-pass detail available in dedicated GPU profilers.
 - The GPU timeline does not show async compute queue utilization (before UE 5.6 GPU Profiler 2.0).
-- Empty GPU tracks occur when D3D11 is active, when timestamp queries are disabled, or on certain driver/OS combinations.
+- Empty GPU tracks occur when timestamp queries are disabled or unsupported (e.g. pre-Maxwell NVIDIA cards on D3D11), or on certain driver/OS combinations.
 
 As of UE 5.6, the GPU Profiler 2.0 unifies `stat gpu`, `ProfileGPU`, and Insights GPU data into a single stream from the RHI breadcrumb system, adding multi-queue awareness and compute pipeline visibility ([Tom Looman — UE 5.6 Performance Highlights](https://tomlooman.com/unreal-engine-5-6-performance-highlights/)).
 
 ##### When to Use GPU Visualizer (`ProfileGPU`) Instead
 
-For identifying which specific render pass is expensive, `ProfileGPU` (keyboard shortcut Ctrl+, in editor, or type `ProfileGPU` in console) gives a hierarchical breakdown with exact millisecond costs per pass, including sub-passes inside Nanite, Lumen, VSM, and RDG. It is compiled into Development and Test builds (with `bAllowProfileGPUInTest = true` in Target.cs). Use it when the GPU track in Insights shows high cost on the GPU but you cannot identify which pass is responsible.
+For identifying which specific render pass is expensive, `ProfileGPU` (keyboard shortcut Ctrl+Shift+, in editor, or type `ProfileGPU` in console) gives a hierarchical breakdown with exact millisecond costs per pass, including sub-passes inside Nanite, Lumen, VSM, and RDG. It is compiled into Development and Test builds (with `bAllowProfileGPUInTest = true` in Target.cs **[UE5.3+]**). Use it when the GPU track in Insights shows high cost on the GPU but you cannot identify which pass is responsible.
 
 Enable detailed events before capturing:
 
 ```
 r.EmitMeshDrawEvents 1
 r.ShowMaterialDrawEvents 1
-EnableIdealGPUCaptureOptions 1   // sets both of the above plus RDG debug names
+r.RHISetGPUCaptureOptions 1   // turns on draw events and r.ShowMaterialDrawEvents (UE5.5+: also r.RDG.Events 3); does not touch r.EmitMeshDrawEvents
 ```
 
 ([Intel UE5 Profiling Fundamentals](https://www.intel.com/content/www/us/en/developer/articles/technical/unreal-engine-optimization-profiling-fundamentals.html))
@@ -854,7 +865,7 @@ FCoreUObjectDelegates::PreLoadMap.AddLambda([](const FString& MapName) {
 });
 ```
 
-For GC passes, `FCoreDelegates::GetPostGarbageCollect()` fires after each collection — add a bookmark there to correlate GC hitches with Insights timing data.
+For GC passes, `FCoreUObjectDelegates::GetPostGarbageCollect()` fires after each collection — add a bookmark there to correlate GC hitches with Insights timing data.
 
 ##### Auto-Trace on Startup with `-trace=...` and `-statnamedevents`
 
@@ -878,17 +889,17 @@ The trace server stores the session with a timestamp-based filename. After the C
 
 ##### Symbol Resolution for Shipping Builds
 
-Callstacks in Memory Insights require debug symbols to resolve function names. For a packaged Shipping build:
+Callstacks in Memory Insights require debug symbols to resolve function names. Memory tracing itself is compiled out of Shipping, so capture in Test or Development. For a packaged build:
 
 1. Build with `bUsePDBFiles=true` (or keep PDB files from the build machine).
 2. Store the PDB files alongside the binary on your symbols server or a local path.
 3. In Memory Insights, open the Modules panel and load symbols from the PDB directory.
 
-Symbol resolution search order: user-specified paths → executable path → `UE_INSIGHTS_SYMBOLPATH` environment variable → `_NT_SYMBOL_PATH` (Windows symbol path) → user config. Setting `UE_INSIGHTS_SYMBOLPATH` in your environment is the most portable solution for team-wide symbol access ([Epic Memory Insights docs](https://dev.epicgames.com/documentation/en-us/unreal-engine/memory-insights-in-unreal-engine)).
+Symbol resolution search order: user-specified paths → executable path → `UE_INSIGHTS_SYMBOL_PATH` environment variable → `_NT_SYMBOL_PATH` (Windows symbol path) → user config. Setting `UE_INSIGHTS_SYMBOL_PATH` in your environment is the most portable solution for team-wide symbol access ([Epic Memory Insights docs](https://dev.epicgames.com/documentation/en-us/unreal-engine/memory-insights-in-unreal-engine)).
 
 ##### The `-statnamedevents` Command Line Flag — Shipping-Friendly Named Events
 
-Adding `ENABLE_STATNAMEDEVENTS=1` to your Test target's `GlobalDefinitions` and launching with `-statnamedevents` exposes `SCOPED_NAMED_EVENT` calls in the Insights trace without the full STATS system. The tradeoff documented by [the Unreal Fest Stockholm profiling session](https://www.youtube.com/watch?v=C-AjCqjKRSs) is approximately 20% frame time overhead — use it for investigation, not for baseline performance measurement.
+Adding `ENABLE_STATNAMEDEVENTS=1` to your Test target's `GlobalDefinitions` (already the Test default in **[UE5.7+]**) and launching with `-statnamedevents` exposes the engine's stat scopes (`SCOPE_CYCLE_COUNTER`, per-UObject names) in the Insights trace without the full STATS system. The tradeoff documented by [the Unreal Fest Stockholm profiling session](https://www.youtube.com/watch?v=C-AjCqjKRSs) is approximately 20% frame time overhead — use it for investigation, not for baseline performance measurement.
 
 ##### Trace Size Management
 
@@ -896,12 +907,12 @@ For long sessions, control file size by:
 
 1. Enable only the channels you need: `-trace=cpu,frame,bookmark` is 10× smaller than `-trace=cpu,frame,gpu,memory,net`
 2. Use `Trace.Stop` as soon as you have captured the scenario of interest
-3. For CI, use `-benchmarkseconds=60` to automatically stop after 60 seconds
+3. For CI, use `-seconds=60` to exit the game (and close the trace) after 60 seconds
 4. Disable `rhicommands` and `rendercommands` unless you are specifically investigating RHI threading — these channels are high volume
 
 ##### Filtering Noise: Hiding TaskGraph Workers and RHIThread
 
-In the Timing panel, right-click the thread list → uncheck `TaskGraphThread*` to collapse all task workers. Right-click `RHIThread` → Hide Track. This leaves Game Thread, Render Thread, and GPU as the primary view — sufficient for 90% of optimization work. Save this layout via Window → Save Layout.
+In the Timing panel toolbar, open the **CPU/GPU** menu and switch off the worker groups (`Foreground Workers` / `Background Workers` in UE5). Hide `RHIThread` in the **All Tracks** menu instead, because it shares the `Render` group with the Render Thread. This leaves Game Thread, Render Thread, and GPU as the primary view — sufficient for 90% of optimization work.
 
 ##### Insights "Live" Mode for Real-Time Monitoring
 
@@ -916,7 +927,7 @@ UnrealInsights.exe -AutoQuit -NoUI -OpenTraceFile="session.utrace" ^
   -ExecOnAnalysisCompleteCmd="TimingInsights.ExportTimerStatistics output.csv -threads=GameThread"
 ```
 
-The resulting CSV has columns: Name, Count, InclusiveTime_ms, ExclusiveTime_ms. Import into Excel or Python for trend analysis across builds. This is the foundation of automated performance regression detection ([Intel UE5 Optimization Guide Chapter 2](https://www.intel.com/content/www/us/en/developer/articles/technical/unreal-engine-optimization-chapter-2.html)).
+The resulting CSV has columns (UE5.5): Name, Count, Incl, I.Min, I.Max, I.Avg, I.Med, Excl, E.Min, E.Max, E.Avg, E.Med, with times in seconds. `-columns` and `-timers` are ignored by this export, and GPU timers are always included, whatever `-threads` says. Import into Excel or Python for trend analysis across builds. **[UE5.8+]** `TraceQuery`, a small command-line program you build from the engine source, reads `.utrace` files and prints JSONL without starting Insights. **[UE5.9+]** also ships an experimental Unreal Insights MCP server that lets an AI client start/stop traces and analyze them. The CSV export remains the foundation of automated performance regression detection ([Intel UE5 Optimization Guide Chapter 2](https://www.intel.com/content/www/us/en/developer/articles/technical/unreal-engine-optimization-chapter-2.html)).
 
 ---
 
@@ -928,11 +939,11 @@ Already covered, but worth repeating as the single most common mistake. [Forum p
 
 ##### Forgetting to Enable Channels Before Trace Start
 
-The memory and loadtime channels must be active from process start. Any attempt to enable them via `Trace.Enable` after the game is running will capture data only from that moment forward — all prior allocations and all asset loads that already occurred are invisible. Always use the command line for these channels.
+The memory and loadtime channels must be active from process start. Enabling `loadtime` via `Trace.Enable` after the game is running captures data only from that moment forward, so all asset loads that already occurred are invisible. The memory channels are read-only after startup: `Trace.Enable memory` just logs an error. Always use the command line for these channels.
 
 ##### GPU Track Empty — DX12 Driver / Vendor Mismatch Issues
 
-If the GPU track shows nothing or a flat line: confirm you are running D3D12 (not D3D11 or D3D11 fallback), check that `r.GPUCrashDebugging` is not forcing safe mode, verify your graphics driver is current, and confirm the engine is not running with `-nullrhi`. On some integrated GPU configurations the timestamp query may not be supported — try on a discrete GPU. Before UE 5.6, the GPU channel required specific driver support; after 5.6 the GPU Profiler 2.0 is more robust across vendors.
+If the GPU track shows nothing or a flat line: confirm the `gpu` channel is on (`Trace.Status`), verify your graphics driver is current, and confirm the engine is not running with `-nullrhi`. On some integrated GPU configurations the timestamp query may not be supported — try on a discrete GPU. Before UE 5.6, the GPU channel required specific driver support; after 5.6 the GPU Profiler 2.0 is more robust across vendors.
 
 ##### Symbol Resolution Failing in Shipping
 
@@ -940,11 +951,11 @@ Common causes: the PDB file does not match the binary (binaries rebuilt without 
 
 ##### Insights Crash on Huge Traces — Chunking Captures
 
-Traces exceeding approximately 4–8 GB can cause Insights to crash or become unresponsive during analysis, depending on available RAM. Solution: scope captures to specific scenarios using `Trace.Start`/`Trace.Stop`, keep the memory channel disabled unless specifically investigating leaks, and use regions to export only the relevant time window to CSV for analysis rather than loading the full file.
+Traces exceeding approximately 4–8 GB can cause Insights to crash or become unresponsive during analysis, depending on available RAM. Solution: scope captures to specific scenarios using `Trace.File`/`Trace.Stop`, keep the memory channel disabled unless specifically investigating leaks, and use regions to export only the relevant time window to CSV for analysis rather than loading the full file.
 
 ##### Confusing GPU Duration with Frame Time
 
-The GPU track in Insights shows the duration of GPU work, not the time from frame start to frame end on the GPU. If async compute is enabled, multiple GPU queues may overlap — the visual track shows only the graphics queue. A frame where the GPU executes for 12 ms starting 3 ms after frame start does not necessarily mean a 12 ms GPU contribution to frame time. Always cross-reference with `stat unit`'s GPU readout, which measures GPU frame duration from the perspective of the Render Thread's present-to-present time.
+The GPU track in Insights shows the duration of GPU work, not the time from frame start to frame end on the GPU. If async compute is enabled, multiple GPU queues may overlap — before UE5.6 the visual track shows only the graphics queue (**[UE5.6+]** has separate Graphics and Compute tracks). A frame where the GPU executes for 12 ms starting 3 ms after frame start does not necessarily mean a 12 ms GPU contribution to frame time. Always cross-reference with `stat unit`'s GPU readout, which measures GPU frame duration from the perspective of the Render Thread's present-to-present time.
 
 ---
 
@@ -968,7 +979,7 @@ The GPU track in Insights shows the duration of GPU work, not the time from fram
 # Networking profiling (server + clients)
 -trace=cpu,frame,net,bookmark -NetTrace=1
 
-# Animation investigation
+# Animation investigation (UE5.4+: Development build, not Test)
 -trace=cpu,frame,object,animation
 
 # Send to remote trace server
@@ -978,18 +989,18 @@ The GPU track in Insights shows the duration of GPU work, not the time from fram
 -tracefile=C:\Traces\session.utrace
 
 # CI/CD automated capture
--benchmarkseconds=60 -trace=cpu,frame,gpu,bookmark -tracefile=build_perf.utrace
+-seconds=60 -trace=cpu,frame,gpu,bookmark -tracefile=build_perf.utrace
 ```
 
 ##### Key Console Commands
 
 ```
-Trace.Status               — show active channels and connection state
-Trace.Enable <channels>    — add channels to a running trace
+Trace.Status               — show active channels and connection state (UE5 only)
+Trace.Enable <channels>    — add channels to a running trace (UE5 only)
 Trace.Stop                 — finalize and close the trace file
-Trace.SendTo <ip> <channels> — start sending to a trace server from a running instance
-Trace.RegionBegin <name>   — start a named multi-frame region
-Trace.RegionEnd <name>     — end a named multi-frame region
+Trace.Send <ip> <channels> — start sending to a trace server from a running instance (UE5 only)
+Trace.RegionBegin <name>   — start a named multi-frame region (UE5.5+)
+Trace.RegionEnd <name>     — end a named multi-frame region (UE5.5+)
 ProfileGPU                 — capture one frame of GPU pass timing
 stat unit                  — show GT/RT/GPU/RHIT frame times
 stat namedevents           — enable named events at runtime
@@ -1001,22 +1012,22 @@ stat namedevents           — enable named events at runtime
 |-------|----------------|----------|----------|
 | `TRACE_CPUPROFILER_EVENT_SCOPE(Name)` | `cpu` | Low | Primary custom CPU scope |
 | `TRACE_CPUPROFILER_EVENT_SCOPE_STR("text")` | `cpu` | Low | Static string scope |
-| `SCOPE_CYCLE_COUNTER(STAT_X)` | `cpu` | Low–Medium | Dual Stats System + Insights |
-| `SCOPED_NAMED_EVENT(Name, Color)` | `cpu` + `-statnamedevents` | High | Cross-tool annotations |
+| `SCOPE_CYCLE_COUNTER(STAT_X)` | `cpu` + `-statnamedevents` | Low–Medium | Dual Stats System + Insights |
+| `SCOPED_NAMED_EVENT(Name, Color)` | `cpu` | High | Cross-tool annotations |
 | `TRACE_BOOKMARK(TEXT("..."), ...)` | `bookmark` | Minimal | Event markers |
 | `TRACE_DECLARE_INT_COUNTER(...)` | `counters` | Low | Game state over time |
 | `LLM_SCOPE_BYTAG(Tag)` | `memtag`/`memory` + `-LLM` | Medium | Memory attribution |
-| `TRACE_BEGIN_REGION_WITH_ID(TEXT("..."))` | `cpu` | Minimal | Multi-frame spans |
+| `TRACE_BEGIN_REGION_WITH_ID(TEXT("..."))` **[UE5.5+]** | `region` | Minimal | Multi-frame spans |
 
 ##### Build Configuration Profiling Capability
 
 | Feature | Shipping | Test | Development |
 |---------|----------|------|-------------|
-| Unreal Insights trace | `UE_TRACE_ENABLED=1` | Yes | Yes |
-| PIX / GPU markers | No | `bAllowProfileGPUInTest` | Yes |
-| `stat` commands | No | Limited (`FORCE_USE_STATS=1`) | Full |
-| `-statnamedevents` | No | `ENABLE_STATNAMEDEVENTS=1` | Yes |
-| LLM Tracker | No | `ALLOW_LOW_LEVEL_MEM_TRACKER_IN_TEST=1` | Yes |
+| Unreal Insights trace | `UE_TRACE_ENABLED=1` **[up to UE5.4]**, unsupported (`static_assert`; opt-out define from UE5.7) **[UE5.5+]** | Yes | Yes |
+| PIX / GPU markers | `bAllowProfileGPUInShipping` **[UE5.3+]** | `bAllowProfileGPUInTest` **[UE5.3+]** | Yes |
+| `stat` commands | No | Limited (`FORCE_USE_STATS=1`, has no effect together with `ENABLE_STATNAMEDEVENTS=1`) | Full |
+| `-statnamedevents` | No | `ENABLE_STATNAMEDEVENTS=1` (default in **[UE5.7+]**) | Yes |
+| LLM Tracker | No | `ALLOW_LOW_LEVEL_MEM_TRACKER_IN_TEST=1` (default in **[UE5.6+]**) | Yes |
 | Log to file | `bUseLoggingInShipping` | `bUseLoggingInShipping` | Yes |
 
 ([Intel UE5 Profiling Fundamentals](https://www.intel.com/content/www/us/en/developer/articles/technical/unreal-engine-optimization-profiling-fundamentals.html))
@@ -1026,13 +1037,13 @@ stat namedevents           — enable named events at runtime
 
 ### CSVtoSVG Tool **(UE4 + UE5)**
 
-Epic's `CSVtoSVG` tool converts CSV profiling output (from `-csvprofile` or Gauntlet automation) into SVG charts. Useful for regression tracking across builds in CI pipelines. Located in `Engine/Programs/CSVTools/`.
+Epic's `CSVtoSVG` tool converts CSV profiling output (from the `CsvProfile Start` / `CsvProfile Stop` console command, `-csvCaptureFrames=N` or Gauntlet automation) into SVG charts. Useful for regression tracking across builds in CI pipelines. Located in `Engine/Binaries/DotNET/CsvTools/`.
 
 ---
 
 ### RenderDoc / PIX / NSight **(UE4 + UE5)**
 
-Enable RenderDoc via Plugins > RenderDoc. Restart editor. A toolbar button appears for frame capture. Inside RenderDoc:
+Enable RenderDoc via Plugins > RenderDoc and restart the editor. From **[UE5.2+]** the plugin is on by default, but loads only if you launch with `-AttachRenderDoc` or turn on `renderdoc.AutoAttach` in the plugin settings and restart. A toolbar button appears for frame capture. Inside RenderDoc:
 - Inspect per-draw-call shader source, resource bindings, and output
 - Examine render target contents after each pass
 - Profile with GPU timing overlay
@@ -1062,7 +1073,10 @@ r.Shaders.Optimize=0
 r.Shaders.ExtraData=1
 ```
 
+  - **Source check:** except for `r.Shaders.Optimize`, these names are **[UE5]**. UE4.27 uses `r.Shaders.KeepDebugInfo=1` and `r.Shaders.ExportDebugInfo=1` instead.
+
 - When launching the game you can pass extra parameters for which map to load and with which GameMode, e.g. `Game.exe /Game/Maps/BonusMaps/BonusMap.umap?game=MyGameMode`. This is extremely handy for automated testing — create a test GameMode that does a flythrough, and instead of building a special version or writing extra code, just swap the GameMode this way.
+  - **Source check (UE 5.5.4):** a short GameMode name works only if it is listed in `GameModeClassAliases` (Project Settings → Maps & Modes); otherwise pass the full class path. Shipping clients ignore the command-line map unless the target defines `UE_ALLOW_MAP_OVERRIDE_IN_SHIPPING=1`.
 
 ---
 
@@ -1073,22 +1087,22 @@ r.Shaders.ExtraData=1
 | Debug | None | Full | Full | Engine/plugin debugging |
 | DebugGame | Full (engine) | Full | Full | Gameplay debugging |
 | Development | Full | Full | Full | Daily iteration |
-| Test | Full (Shipping) | Configurable | Insights + stat | **Performance profiling** |
+| Test | Full (Shipping) | Configurable | Insights; of the stats only simple ones such as `stat unit` and `stat fps` | **Performance profiling** |
 | Shipping | Full | Minimal | None | Release builds |
 
-**Always profile in Test.** It matches Shipping optimizations but retains Insights trace support. In `.Target.cs`:
+**Always profile in Test** (needs a source-built engine; the launcher version has no Test configuration). It matches Shipping optimizations but retains Insights trace support. In `.Target.cs`:
 ```cpp
 if (Target.Configuration == UnrealTargetConfiguration.Test)
 {
-    bAllowProfileGPUInTest = true;
-    GlobalDefinitions.Add("ENABLE_STATNAMEDEVENTS=1");
-    GlobalDefinitions.Add("ALLOW_LOW_LEVEL_MEM_TRACKER_IN_TEST=1");
+    bAllowProfileGPUInTest = true;                                      // UE5.3+
+    GlobalDefinitions.Add("ENABLE_STATNAMEDEVENTS=1");                  // default from UE5.7
+    GlobalDefinitions.Add("ALLOW_LOW_LEVEL_MEM_TRACKER_IN_TEST=1");     // default from UE5.6
 }
 ```
 
 ---
 
-### LLM (Low-Level Memory Tracker) **(UE4.20+ expanded in UE5)**
+### LLM (Low-Level Memory Tracker) **(UE4.18+ expanded in UE5)**
 
 LLM tracks memory at the allocation level, categorized by LLM tags. Enable with `-LLM` on launch. View in Insights (memtag channel) or via `stat LLM` overlay. Define custom tags in C++:
 ```cpp
@@ -1110,8 +1124,8 @@ Before profiling:
 3. **Establish a stable 60-second baseline** in a representative gameplay scenario — not the main menu, not a cutscene, but actual gameplay.
 4. **Disable VSync and any FPS limit** during CPU/GPU bottleneck investigation (`r.VSync 0`, `t.MaxFPS 0`) to see uncapped frame times.
 5. **Check the upscaler / Dynamic Resolution state.** Dynamic Resolution left enabled can silently mask results — the game "runs OK" while actually rendering at 50% resolution and barely holding 30 FPS. *(contributed by [Radosław Paszkowski](https://www.linkedin.com/in/rpaszkowski/))*
-5. **Profile on target hardware.** Profiling on a developer workstation and shipping on console gives misleading data. Use platform-specific profiling tools for console targets.
-6. **One change at a time.** Make one optimization, measure, compare. Multiple simultaneous changes make it impossible to attribute gains or regressions.
+6. **Profile on target hardware.** Profiling on a developer workstation and shipping on console gives misleading data. Use platform-specific profiling tools for console targets.
+7. **One change at a time.** Make one optimization, measure, compare. Multiple simultaneous changes make it impossible to attribute gains or regressions.
 
 ---
 
@@ -1119,21 +1133,21 @@ Before profiling:
 
 1. Run `stat unit` in a representative play session. Identify the bottleneck thread (Game, Draw, GPU, RHIT).
 2. If GPU-bound: run `ProfileGPU`. Find the most expensive passes. Use View Modes (Shader Complexity, Nanite Overdraw, VSM Visualization) to localize.
-3. If Game Thread-bound: open Insights with `cpu,frame,bookmark` channels. Sort Timers by Exclusive Time. Look for tick-heavy actors, frequent GC passes (`FGarbageCollection`), or expensive physics.
+3. If Game Thread-bound: open Insights with `cpu,frame,bookmark` channels. Sort Timers by Exclusive Time. Look for tick-heavy actors, frequent GC passes (`CollectGarbageFull`, `CollectGarbageIncremental`, `IncrementalPurgeGarbage`; before UE5.2 `CollectGarbageInternal`), or expensive physics.
 4. If Render Thread-bound: excessive draw calls (non-Nanite geometry), overdraw from translucency, or high Material/Shader complexity on the Render Thread task list.
 
 ---
 
 ## Advanced Checkup List **(UE4 + UE5)**
 
-1. **Baseline capture.** Test build, `stat unit` stable, Insights trace running (`cpu,frame,gpu,bookmark`).
+1. **Baseline capture.** Test build, `stat unit` stable, Insights trace running (`cpu,frame,gpu,bookmark`). The stat groups used below (`stat gc`, `stat streaming`, `stat net`) work in Test only with `FORCE_USE_STATS=1` and without `ENABLE_STATNAMEDEVENTS=1`; otherwise read them in a Development build.
 2. **Identify the stack.** Use `stat unit` → Insights flame graph → ProfileGPU in that order. Never jump directly to GPU tooling if the Game Thread is the bottleneck.
-3. **Tick budget audit.** In Insights Timers tab, filter by Game Thread, sort Exclusive Time. Look for `ActorTick`, `ComponentTick`, and custom tick functions above 0.5 ms.
-4. **GC pressure check.** In Insights, look for `FGarbageCollection::Collect` spikes. If GC > 5 ms regularly, audit UObject count (`obj list`), enable clustering, reduce per-frame UObject allocations.
-5. **Memory audit.** `Memreport -full` or Memory Insights with `memory,assetmetadata`. Look for texture pool overrun (`r.Streaming.PoolSize`), unexpected asset loads (check Soft vs Hard references with Size Map).
-6. **Streaming hitch audit.** `stat streaming`. Hitches from streaming = too-large cells, too many actors per cell, or synchronous loads. Use `Trace.RegionBegin/End` around level transitions.
+3. **Tick budget audit.** In Insights Timers tab, filter by Game Thread, sort Exclusive Time. Look for `FActorComponentTickFunction::ExecuteTick`, individual actors (listed by name with `-statnamedevents`), and custom tick functions above 0.5 ms.
+4. **GC pressure check.** In Insights, look for `CollectGarbageFull` / `CollectGarbageIncremental` spikes (`CollectGarbageInternal` before UE5.2), or run `stat gc`. If GC > 5 ms regularly, audit UObject count (`obj list`), enable clustering, reduce per-frame UObject allocations.
+5. **Memory audit.** `Memreport -full` or Memory Insights with `memory,metadata,assetmetadata`. Look for texture pool overrun (`r.Streaming.PoolSize`), unexpected asset loads (check Soft vs Hard references with Size Map).
+6. **Streaming hitch audit.** `stat streaming`. Hitches from streaming = too-large cells, too many actors per cell, or synchronous loads. Use `Trace.RegionBegin/End` **[UE5.5+]** around level transitions. **[UE5.8+, Experimental]** The `WorldStreamingInsights` plugin shows World Partition cell streaming on a 2D map. It is off by default: add it to `ProgramEnabledPlugins` in `Engine/Programs/UnrealInsights/Config/DefaultEngine.ini` and capture with `-trace=WorldStreaming`.
 7. **GPU pass breakdown.** ProfileGPU. Identify top 3 passes by cost. Shadow rendering (VSM, shadow depth) and Lumen Screen Probe Gather are most commonly over-budget.
-8. **Nanite audit [UE5 only].** `stat nanite` + Nanite → Overdraw view mode. Identify overdraw clusters > 4×. Check for Nanite enabled on simple meshes (< 300 triangles).
+8. **Nanite audit [UE5 only].** `NaniteStats` + Nanite → Overdraw view mode. Identify overdraw clusters > 4×. Check for Nanite enabled on simple meshes (< 300 triangles).
 9. **Network audit (multiplayer).** `stat net`. Check for excessive bandwidth, actor relevancy overhead, or RPC spam. Enable Networking Insights for packet-level analysis.
 10. **Validate in Shipping build.** Run a final smoke test in Shipping config. Some optimizations that appear in Development (stat display overhead) are not present in Shipping.
 

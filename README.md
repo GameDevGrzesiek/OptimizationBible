@@ -14,7 +14,7 @@ These are not universal, not all of these might work in your project, but it's w
 ### a) [Basic definitions (both Unity & Unreal)](https://github.com/GameDevGrzesiek/OptimizationBible/blob/main/Definitions.md)
 Glossary rather for beginners but it's still useful for further reading
 
-### b) [PC Specs (as of April 2026)](https://github.com/GameDevGrzesiek/OptimizationBible/blob/main/PCConfigurationsSpecs.md)  
+### b) [PC Specs (as of November 2026)](https://github.com/GameDevGrzesiek/OptimizationBible/blob/main/PCConfigurationsSpecs.md)  
 Basic sets of configurations based on Steam data to consider as optimization points for your game
 
 ### c) [Console Equivalents](https://github.com/GameDevGrzesiek/OptimizationBible/blob/main/ConsoleEquivalents.md)  

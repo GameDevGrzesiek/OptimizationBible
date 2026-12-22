@@ -7,13 +7,14 @@
 This guide targets Unity 2018 through Unity 6 (6000.x), with emphasis on shipping to **PC/Steam**. Mobile and VR are explicitly out of scope. Every tip that differs meaningfully across engine generations is tagged:
 
 - **[Pre-2020]** — Unity 2018/2019, Built-in RP era. Much of the workaround folklore on the internet comes from this period. Some of it is now obsolete.
-- **[2020-2022 LTS]** — Unity 2020, 2021, and 2022 LTS. URP and HDRP stable, DOTS Entities 1.0, Addressables as the standard asset management layer, ObjectPool built in.
-- **[Unity 6+]** — Unity 6 (October 2024) and later. GPU Resident Drawer, Render Graph mandatory in URP, STP upscaler, Adaptive Probe Volumes by default, Awaitable mature.
+- **[2020-2022 LTS]** — Unity 2020, 2021, and 2022 LTS. URP and HDRP stable, DOTS Entities 1.0 (2022 LTS only), Addressables as the standard asset management layer, ObjectPool built in (2021+).
+- **[Unity 6+]** — Unity 6 (October 2024) and later. GPU Resident Drawer, Render Graph default in URP (mandatory from Unity 6.4), STP upscaler, Adaptive Probe Volumes available in URP (opt-in), Awaitable mature.
 - **[All versions]** — Applies broadly across all three eras without meaningful change.
+- **[Unity 6.3+]**, **[Unity 6.0–6.3]**, **[removed in Unity 6.6]** — Exact releases, used where behavior changed inside Unity 6. As of December 2026, 6.7 LTS is the newest and last Unity 6 LTS, 6.3 LTS is supported until December 2027, and public support for 6.0 LTS has ended. [Unity 6 support dates](https://unity.com/releases/unity-6/support)
 
 **Profile first.** Every section assumes you have the Unity Profiler open and a concrete marker pointing at the bottleneck. Optimizing without profiling data produces regressions as often as gains. [Unity profiling best practices](https://unity.com/how-to/best-practices-for-profiling-game-performance) state this plainly: measure before and after every change.
 
-Unity's SRP Batcher is conceptually similar to UE's PSO caching in that both aim to reduce per-draw-call GPU state setup overhead — but they operate differently. The UE guide is your parallel reference for Unreal patterns; this guide mirrors its structure exactly for Unity equivalents.
+Don't confuse Unity's SRP Batcher with UE's PSO caching: the SRP Batcher reduces render-state setup between draw calls, while PSO caching prevents pipeline compilation hitches. Unity's counterpart to PSO caching is `GraphicsStateCollection` tracing and warm-up **[Unity 6+]**. The UE guide is your parallel reference for Unreal patterns; this guide mirrors its structure exactly for Unity equivalents.
 
 ---
 
@@ -27,10 +28,11 @@ Unity's SRP Batcher is conceptually similar to UE's PSO caching in that both aim
   - [Profile Analyzer Package (2020-2022 LTS) (com.unity.performance.profile-analyzer, from 2019)](#profile-analyzer-package-2020-2022-lts-comunityperformanceprofile-analyzer-from-2019)
   - [Deep Profile Mode (All versions)](#deep-profile-mode-all-versions)
   - [Custom Profiler Markers (All versions)](#custom-profiler-markers-all-versions)
-  - [Standalone Profiler (Unity 6+) (available 2022.2+)](#standalone-profiler-unity-6-available-20222)
+  - [Standalone Profiler (Unity 2020.1+)](#standalone-profiler-unity-20201)
   - [Connecting to a Player Build (Remote Profiling) (All versions)](#connecting-to-a-player-build-remote-profiling-all-versions)
   - [RenderDoc / PIX / NSight (All versions)](#renderdoc--pix--nsight-all-versions)
-  - [Build Report Inspector / Build Profiles (2020-2022 LTS) (introduced Unity 2022.2)](#build-report-inspector--build-profiles-2020-2022-lts-introduced-unity-20222)
+  - [Build Report Inspector / Build Profiles (All versions)](#build-report-inspector--build-profiles-all-versions)
+  - [Project Auditor (Unity 6.4+) (package before that)](#project-auditor-unity-64-package-before-that)
   - [Profile in a Player Build, Not the Editor (All versions)](#profile-in-a-player-build-not-the-editor-all-versions)
   - [Editor Iteration Settings — Domain and Scene Reload (Unity 2019.3+)](#editor-iteration-settings--domain-and-scene-reload-unity-20193)
 - [Prerequisites for Checkups](#prerequisites-for-checkups)
@@ -55,21 +57,22 @@ The Unity Profiler (`Window → Analysis → Profiler`, `Ctrl+7`) is the primary
 
 **Key modules for PC desktop:**
 - **CPU Usage** — timeline and hierarchy of all thread work: main thread, render thread, job workers. Most important module. Use Timeline view first to understand frame shape; Hierarchy view to rank worst offenders by Total ms.
-- **GPU Usage** — GPU timeline split into Geometry, Lighting, Shadows, Post-Processing, UI. Disabled when Graphics Jobs are on — use vendor tools in that case.
+- **GPU Usage** — GPU timeline split into Opaque, Transparent, Shadows/Depth, Deferred Geometry, Deferred Lighting, PostProcess, and Other. URP/HDRP work lands in Other, so it is mainly useful in Built-in RP. Disabled when Graphics Jobs are on — use vendor tools in that case.
 - **Rendering** — draw call count, batches, SetPass calls, shadow casters, triangles. Evaluate batching efficiency here.
 - **Memory** — total allocated, GC heap, asset categories (textures, meshes, audio). Not a substitute for the Memory Profiler package.
 - **Audio** — CPU time for mixing and DSP effects.
-- **Physics** — time in physics simulation. Diagnose over-budget `FixedUpdate`.
+- **Physics** — active bodies, overlaps, contacts, and query counts. Use it to explain an over-budget `FixedUpdate`; the time itself is in the CPU Usage module.
 - **Addressable Assets** — not shown by default; add it via the Profiler Modules dropdown (requires the Addressables package). Tracks the allocation/release state of Addressables handles over time — the fastest way to spot assets that were loaded but never Released. *(contributed by [Michał Szymerski](https://www.linkedin.com/in/michalszymerski/))*
+  - **Source check (Unity 6.7):** without a build report the module shows only the chart counters, with no asset data in the details pane: turn on *Debug Build Layout* (Preferences → Addressables) before you build the content, and in the Editor use the *Use Existing Build* Play Mode script.
 
-**Timeline vs Hierarchy:** Timeline shows all threads simultaneously — essential for diagnosing sync stalls (`WaitForJob`, `Gfx.WaitForPresentOnGfxThread`). Hierarchy is a sorted table for ranking costly functions. Use Timeline first, Hierarchy to drill in.
+**Timeline vs Hierarchy:** Timeline shows all threads simultaneously — essential for diagnosing sync stalls (`WaitForJobGroupID`, `Gfx.WaitForPresentOnGfxThread`). Hierarchy is a sorted table for ranking costly functions. Use Timeline first, Hierarchy to drill in.
 
 The three "wait" markers you must distinguish:
 
 | Marker | Meaning | Verdict |
 |---|---|---|
-| `WaitForTargetFPS` / `Gfx.SleepWorker` | Main thread idle, waiting for VSync or frame cap | Healthy — budget headroom |
-| `Gfx.WaitForPresentOnGfxThread` | CPU waiting for GPU to finish previous frame | GPU-bound |
+| `WaitForTargetFPS` | Main thread idle, waiting for VSync or frame cap | Healthy — budget headroom |
+| `Gfx.WaitForPresentOnGfxThread` | CPU waiting for GPU to present the previous frame | Likely GPU-bound — rule out VSync first; `Camera.Render` on the render thread means CPU-bound instead |
 | `WaitForJobGroupID` | Main thread stalled on a CPU Job | Worker/DOTS bottleneck |
 
 Call `Profiler.SetAreaEnabled` in code to disable noisy modules (Rendering, Audio, Physics) and narrow capture data.
@@ -79,29 +82,30 @@ Call `Profiler.SetAreaEnabled` in code to disable noisy modules (Rendering, Audi
 `Window → Analysis → Frame Debugger` freezes on a single frame and displays every rendering event in sequence. Step through draw calls to see which mesh/material/shader was used, where the SRP Batcher created or broke batches, and render target state. [Unity Frame Debugger docs](https://docs.unity3d.com/Manual/frame-debugger-window.html)
 
 **Key uses:**
-- Diagnose why two objects are not batching (mismatched material, non-static flag, MaterialPropertyBlock, keyword mismatch)
+- Diagnose why two objects are not batching (different shader or keywords, MaterialPropertyBlock; for static batching and GPU instancing also a different material)
 - Understand URP render pass order (shadow map → depth prepass → opaque → transparent → post-processing)
 - Inspect shader properties and texture bindings per draw call
 - In Unity 6, shows Render Graph pass names for cleaner URP pass context
 
-Attach to a standalone Development Build via the Target Selector dropdown for production-accurate data.
+Attach to a standalone Development Build via the Target Selector dropdown for production-accurate data. **[Unity 6.6+]** With URP/HDRP, also set *Managed Code Variant* to **Checked** in Player Settings — the default *Release* strips Frame Debugger support even from Development Builds.
 
 ### Memory Profiler Package **(2020-2022 LTS)** (com.unity.memoryprofiler, from Unity 2018.3)
 
 Install via Package Manager. Snapshot-based memory analysis of the entire managed heap, native allocations, Unity object references, and texture/mesh residency. [Memory Profiler docs](https://docs.unity3d.com/Packages/com.unity.memoryprofiler@1.1/manual/index.html)
 
 **Key views:**
-- **Summary** — total managed heap, native memory, GfxDriver (VRAM) at a glance
-- **Objects and Allocations** — every Unity object by type and memory cost; invaluable for "why is this texture 80 MB?"
-- **Residency View (Unity 6)** — shows actual physical RAM committed by the OS, more accurate than allocated size
+- **Summary** — total managed heap, native memory, and *Graphics (Estimated)* at a glance (an estimate from Unity's own allocations, not measured VRAM: use a GPU vendor tool for that)
+- **Unity Objects** — every Unity object by type and memory cost; invaluable for "why is this texture 80 MB?"
+- **All Of Memory** — full breakdown including native subsystems and untracked memory
+- **Resident memory** (Summary in Unity 2022.2+, per object in 2023.1+) — shows actual physical RAM committed by the OS, more accurate than allocated size
 
 Always snapshot in the player build, not the Editor. Compare snapshot at game start vs. after 20 minutes to identify gradual leaks.
 
 ### Profile Analyzer Package **(2020-2022 LTS)** (com.unity.performance.profile-analyzer, from 2019)
 
-Aggregates data from a set of Profiler frames and computes statistics (median, mean, 99th percentile) per marker. **Compare mode** is the key feature: load two `.pdata` files side-by-side to validate whether an optimization changed median frame time for specific markers. [Profile Analyzer docs](https://docs.unity3d.com/Packages/com.unity.performance.profile-analyzer@1.2/manual/index.html)
+Aggregates data from a set of Profiler frames and computes statistics (min, max, median, mean, lower/upper quartile) per marker. **Compare mode** is the key feature: load two `.pdata` files side-by-side to validate whether an optimization changed median frame time for specific markers. [Profile Analyzer docs](https://docs.unity3d.com/Packages/com.unity.performance.profile-analyzer@1.2/manual/index.html)
 
-Use it to confirm a LOD tweak actually reduced `Camera.Render` across 300 frames, not just one lucky frame.
+Use it to confirm a LOD tweak actually reduced `Camera.Render` (Built-in RP; in URP/HDRP `RenderPipelineManager.DoRenderLoop_Internal`) across 300 frames, not just one lucky frame.
 
 ### Deep Profile Mode **(All versions)**
 
@@ -128,17 +132,17 @@ Profiler.BeginSample("MyGame.SpawnEnemies");
 Profiler.EndSample();
 ```
 
-`ProfilerMarker` transmits only an integer marker ID; `Profiler.BeginSample` sends the full string each frame. Both compile away in non-development builds via `[Conditional("ENABLE_PROFILER")]`. [Unity ProfilerMarker API](https://docs.unity3d.com/6000.3/Documentation/ScriptReference/Unity.Profiling.ProfilerMarker.html)
+`ProfilerMarker` transmits only an integer marker ID; `Profiler.BeginSample` sends the full string each frame. `Begin()`/`End()` and `Profiler.BeginSample` compile away in non-development builds via `[Conditional("ENABLE_PROFILER")]`; the `Auto()` scope isn't conditional and leaves a negligible check behind. [Unity ProfilerMarker API](https://docs.unity3d.com/6000.3/Documentation/ScriptReference/Unity.Profiling.ProfilerMarker.html)
 
-**Profiling Core API** `[2020-2022 LTS]` — `com.unity.profiling.core` provides `ProfilerCounter<T>` for custom numeric metrics (enemy count, active particle systems) visible in the Profiler window. [ProfilerCounter docs](https://docs.unity3d.com/Packages/com.unity.profiling.core@1.0/manual/profilercounter-guide.html)
+**Profiling Core API** `[2020-2022 LTS]` — `com.unity.profiling.core` (ships with the Editor from Unity 6.7) provides `ProfilerCounter<T>` for custom numeric metrics (enemy count, active particle systems) visible in the Profiler window. [ProfilerCounter docs](https://docs.unity3d.com/Packages/com.unity.profiling.core@1.0/manual/profilercounter-guide.html)
 
-### Standalone Profiler **(Unity 6+)** (available 2022.2+)
+### Standalone Profiler **(Unity 2020.1+)**
 
 Launches the Profiler as a separate OS process, isolated from the Unity Editor. Most useful when profiling the Editor itself as the target or using Deep Profile on the Editor without the Profiler window contaminating the data. [Unity Standalone Profiler docs](https://docs.unity3d.com/6000.4/Documentation/Manual/profiler-standalone-process.html)
 
 ### Connecting to a Player Build (Remote Profiling) **(All versions)**
 
-1. Enable **Development Build** and **Autoconnect Profiler** in Build Settings.
+1. Enable **Development Build** and **Autoconnect Profiler** in Build Settings (**Build Profiles** in Unity 6+).
 2. Build & Run — the player launches and auto-connects to the Profiler window.
 3. For different machines: select the device from the **Attach to Player** dropdown or type IP directly.
 4. Firewall: open UDP/TCP ports **54998–55511**.
@@ -146,22 +150,26 @@ Launches the Profiler as a separate OS process, isolated from the Unity Editor. 
 
 ### RenderDoc / PIX / NSight **(All versions)**
 
-**RenderDoc** (free): Built-in Unity integration via right-click on Game View → Load RenderDoc. Captures full frame state: draw calls, textures, buffers, render targets. Indispensable for visual rendering artifacts and SRP pass order verification. Add `#pragma enable_d3d11_debug_symbols` for shader debugging. [Unity RenderDoc docs](https://docs.unity3d.com/2017.1/Documentation/Manual/RenderDocIntegration.html)
+**RenderDoc** (free): Built-in Unity integration via right-click on Game View → Load RenderDoc. Captures full frame state: draw calls, textures, buffers, render targets. Indispensable for visual rendering artifacts and SRP pass order verification. Add `#pragma enable_d3d11_debug_symbols` for shader debugging. [Unity RenderDoc docs](https://docs.unity3d.com/6000.3/Documentation/Manual/RenderDocIntegration.html)
 
-**PIX** (Windows): DX11/DX12 pipeline state analysis, resource binding, shader occupancy. [PIX on Windows](https://devblogs.microsoft.com/pix/)
+**PIX** (Windows): DX12 pipeline state analysis (DX11 only through D3D11On12), resource binding, shader occupancy. [PIX on Windows](https://devblogs.microsoft.com/pix/)
 
 **NVIDIA Nsight Graphics**: Full GPU pipeline debugger with ray-tracing support for DX12/Vulkan. Use Nsight Systems first for CPU-GPU timeline; Nsight Graphics for per-draw-call metrics. [NVIDIA Nsight Systems](https://developer.nvidia.com/nsight-systems)
 
-Note: Unity's GPU Profiler module is disabled when Graphics Jobs are enabled — use vendor tools for GPU timings in that configuration.
+Note: Unity's GPU Profiler module is disabled when Graphics Jobs are enabled — use vendor tools for GPU timings in that configuration. **[Unity 6.3+]** It can also work the other way: enabling the GPU module may switch Graphics Jobs off and skew CPU timings, so close it when you profile the CPU.
 
-### Build Report Inspector / Build Profiles **(2020-2022 LTS)** (introduced Unity 2022.2)
+### Build Report Inspector / Build Profiles **(All versions)**
 
-Install `com.unity.build-report-inspector`. Open via **Assets → Open Last Build Report**. Shows:
+**[Unity 6.6+]** Use the built-in Build Analysis window, which reads the build history in `Library/BuildHistory`. Older versions: install the preview package `com.unity.build-report-inspector` and open via **Window → Open Last Build Report**. Shows:
 - Build step timings (which step is slowest: shader compilation, texture compression?)
 - Asset breakdown by size in final build — find the 200 MB texture that slipped in
 - Scene object summary and managed stripping information
 
-**Build Profiles** (Unity 2023.1+): Named build configurations that persist platform, scenes, and Player Settings overrides. Replaces manual per-platform Build Settings workflow. [QA/Build section for details](#qabuild-section-for-details)
+**Build Profiles** (Unity 6+): Named build configurations that persist platform, scenes, and Player Settings overrides. Replaces manual per-platform Build Settings workflow. [QA/Build section for details](Unity.md#qa--build--production)
+
+### Project Auditor **(Unity 6.4+)** (package before that)
+
+`Window → Analysis → Project Auditor`. Static analysis of scripts, assets, shaders, and project settings: flags allocations in hot paths, wrong import settings, and shader variant counts without running the game. Built into the Editor from Unity 6.4; install the `com.unity.project-auditor` package on 6.3 and earlier. Use it to find candidates, then confirm them in the Profiler. [Project Auditor docs](https://docs.unity3d.com/6000.7/Documentation/Manual/project-auditor/project-auditor-introduction.html)
 
 ### Profile in a Player Build, Not the Editor **(All versions)**
 
@@ -171,8 +179,8 @@ Profiling in Editor Play mode inflates all timings: the Editor's own rendering, 
 
 ### Editor Iteration Settings — Domain and Scene Reload **(Unity 2019.3+)**
 
-In **Project Settings → Editor → Enter Play Mode Settings**:
-- **Disable Domain Reload**: Skip AppDomain reinitialization on Play. Saves 5–30 seconds per play press on large projects. Requires static field initialization via `[RuntimeInitializeOnLoadMethod]` or explicit `Awake()`/`Start()`.
+In **Project Settings → Editor → Enter Play Mode Settings** (before Unity 6: tick *Enter Play Mode Options* first; **[Unity 6.6+]** new projects already default to *Reload Scene only*):
+- **Disable Domain Reload**: Skip AppDomain reinitialization on Play. Saves 5–30 seconds per play press on large projects. Requires static field initialization via `[RuntimeInitializeOnLoadMethod]` or explicit `Awake()`/`Start()`, or `[AutoStaticsCleanup]` **[Unity 6.5+]**.
 - **Disable Scene Reload**: Skip scene reconstruction. Even faster iteration. Requires code that doesn't depend on scene-reload state.
 
 Combined, these two toggles are the highest-impact editor iteration improvement available to teams. Zero shipping impact.
@@ -197,15 +205,15 @@ Before running any optimization sweep, confirm these baseline conditions are met
 
 These are the first things to check on any Unity project before investigating further:
 
-- **Profiler: Is the game CPU-bound or GPU-bound?** Check `Gfx.WaitForPresentOnGfxThread` (GPU-bound) vs. `BehaviourUpdate`/`Physics.Processing` dominating (CPU-bound). Different problems, different solutions.
+- **Profiler: Is the game CPU-bound or GPU-bound?** Check `Gfx.WaitForPresentOnGfxThread` (likely GPU-bound; rule out VSync and a busy render thread first) vs. `BehaviourUpdate`/`Physics.Processing` (**[Unity 6.3+]** `Physics.Simulate`) dominating (CPU-bound). Different problems, different solutions.
 - **Frame Debugger: Are draw calls in the expected range?** For a mid-complexity PC game, 500–1500 draw calls/frame is typical. If you see 5,000+, batching is broken somewhere.
-- **SRP Batcher compatibility.** Open Frame Debugger and expand the SRP Batcher section. Are batches large (50+ draw calls each) or tiny (1–2 each)? Small batches indicate MaterialPropertyBlock usage, per-object materials, or non-compatible shaders.
+- **SRP Batcher compatibility.** Open Frame Debugger and expand the SRP Batcher section. Are batches large (50+ draw calls each) or tiny (1–2 each)? Small batches indicate MaterialPropertyBlock usage, too many shader variants (keywords), or non-compatible shaders. Many materials sharing one variant are fine.
 - **GC.Alloc per frame.** Sort CPU Profiler Hierarchy by GC Alloc. Is there significant allocation in steady-state gameplay? Target: 0 bytes allocated per frame.
-- **Memory snapshot.** Total resident memory in the range expected for your VRAM budget? Textures dominating? Meshes with Read/Write Enabled?
-- **Rendering module stats.** Shadow caster count, triangle count, visible renderers. Unexpectedly high triangle counts suggest missing LODs.
+- **Memory snapshot.** Total resident memory within your RAM budget, and *Graphics (Estimated)* within your VRAM budget? Textures dominating? Meshes with Read/Write Enabled?
+- **Rendering module stats.** Shadow caster count, triangle count, SetPass calls. Unexpectedly high triangle counts suggest missing LODs.
 - **Quality Settings active tier.** Is the expected tier (High, Medium, etc.) active for the profiled build?
 - **IL2CPP backend active?** Check Player Settings → Other Settings → Scripting Backend. Ship with IL2CPP.
-- **Domain Reload disabled?** If not, every play press costs 5–30 seconds. Fix this first for iteration speed.
+- **Domain Reload disabled?** (Default in new **[Unity 6.6+]** projects.) If not, every play press costs 5–30 seconds. Fix this first for iteration speed.
 
 ---
 
@@ -213,22 +221,22 @@ These are the first things to check on any Unity project before investigating fu
 
 After passing basic checks, investigate:
 
-- **ProfilerMarker granularity.** Have you placed ProfilerMarkers on every major system (AI, Physics, Spawning, VFX, UI)? Without them, the Hierarchy will show generic markers like `BehaviourUpdate` with no sub-detail.
-- **GPU module (if available).** Identify the heaviest GPU pass: Geometry, Shadows, or Post-Processing? This determines the next action.
-- **Shader variant count.** Check via `log shader compilation` in Player settings. Are you compiling more than a few hundred variants? Variant explosion is a common silent cost.
-- **Texture memory.** Memory Profiler → Objects and Allocations → sort by memory. Are there textures without Crunch compression, with unnecessarily high max size, or with Read/Write Enabled?
+- **ProfilerMarker granularity.** Have you placed ProfilerMarkers on every major system (AI, Physics, Spawning, VFX, UI)? Without them, the Hierarchy stops at one sample per script method (`EnemyAI.Update()` under `BehaviourUpdate`), with only Unity's built-in samples inside it, such as instrumented API calls.
+- **GPU module (if available, Built-in RP).** Identify the heaviest GPU category: Opaque, Shadows/Depth, or PostProcess? This determines the next action. URP/HDRP work lands in *Other*, so use RenderDoc, PIX or Nsight there.
+- **Shader variant count.** Check the variant counts in `Editor.log` after a build, and enable **Log Shader Compilation** (Project Settings → Graphics → Shader Loading, Development Build) to see what compiles at runtime. Are you compiling more than a few hundred variants? Variant explosion is a common silent cost.
+- **Texture memory.** Memory Profiler → Unity Objects → sort by memory. Are there textures without GPU compression (Crunch only saves disk space, not memory), with unnecessarily high max size, or with Read/Write Enabled?
 - **Audio clip load types.** Are long music files set to Decompress on Load? They should be Streaming.
 - **Animator culling mode.** Are off-screen Animators running `AlwaysAnimate`? They should use `CullCompletely` for background NPCs.
-- **Canvas rebuild rate.** Are Canvases rebuilding every frame? Frame Debugger → UI.Render shows Canvas draw calls. Dynamic elements mixed into a static Canvas = constant rebuilds.
+- **Canvas rebuild rate.** Are Canvases rebuilding every frame? The Profiler's UI Details module shows Canvas batches and why they broke; look for `Canvas.BuildBatch` in the CPU module. Dynamic elements mixed into a static Canvas = constant rebuilds.
 - **Job System integration.** For any computation touching > 1,000 data elements, is it on the Job System? Check `WorkerThread` activity in Profiler Timeline.
-- **Physics auto-sync transforms.** If `Physics.autoSyncTransforms` is still true (the default), consider disabling it for physics-heavy scenes. [TheGameDev.Guru physics sync](https://thegamedev.guru/unity-cpu-performance/physics-autosynctransforms/)
-- **LOD bias tuning.** `QualitySettings.lodBias` default is 1.0. Competitive titles often find 0.7–0.85 hits the right quality-performance balance.
-- **Addressables duplicate dependencies.** Run **Check Duplicate Bundle Dependencies** in the Addressables Analyze window. Shared textures pulled into multiple bundles inflate memory.
-- **Graphics Jobs status.** Is **Graphics Jobs (Experimental)** enabled in Player Settings? If so, the GPU module in the Profiler is disabled. Disable Graphics Jobs temporarily for GPU profiling, then re-enable for final builds if your pipeline supports it.
-- **IL2CPP code generation mode.** Is it set to "Faster runtime"? This setting (Unity 2021+) in Player Settings → IL2CPP Code Generation is the single-line build change that most reliably improves shipped game startup and GC performance.
+- **Physics auto-sync transforms.** `Physics.autoSyncTransforms` **[deprecated since Unity 6.3]** is off by default; if an old project or an asset turned it on, disable it for physics-heavy scenes and call `Physics.SyncTransforms()` where needed. [TheGameDev.Guru physics sync](https://thegamedev.guru/unity-cpu-performance/physics-autosynctransforms/)
+- **LOD bias tuning.** `QualitySettings.lodBias` depends on the active Quality level (the Unity 6 URP template uses 2 for PC and 1 for Mobile). Competitive titles often find 0.7–0.85 hits the right quality-performance balance.
+- **Addressables duplicate dependencies.** Run **Check Duplicate Bundle Dependencies** in the Addressables Analyze window (missing in Addressables 2.0.3–2.2, back since 2.3.1). Shared textures pulled into multiple bundles inflate memory.
+- **Graphics Jobs status.** Is **Graphics Jobs** enabled in Player Settings? If so, the GPU module in the Profiler is disabled, or (**[Unity 6.3+]**) enabling the module switches Graphics Jobs off and skews CPU timings. Disable Graphics Jobs temporarily for GPU profiling, then re-enable for final builds if your pipeline supports it.
+- **IL2CPP code generation mode.** Is it set to "Faster runtime" (**[Unity 6+]**: "Optimize for runtime speed")? It is the default (Build Settings in 2021 LTS, Player Settings since Unity 2022), so check that nobody left it on the smaller-builds option, which produces less code but can reduce runtime performance.
 - **RenderTexture releases.** Are any `RenderTexture.GetTemporary()` calls not paired with `RenderTexture.ReleaseTemporary()`? Unreleased temporary RTs accumulate in the GPU memory pool silently.
-- **First-frame spike.** Add a `ProfilerMarker` around your scene setup code and check whether the first frame is taking 200+ ms. Shader compilation on first use (`ShaderLab.CreateGpuProgram`) and large synchronous asset loads are the usual culprits.
-- **Worker thread utilization.** In CPU Timeline, are all available worker threads busy during Job System execution, or are jobs finishing on 1–2 threads with others idle? Idle workers indicate job batch count is too large (reduce `innerloopBatchCount` on `IJobParallelFor`) or dependency chains are too sequential.
+- **First-frame spike.** Add a `ProfilerMarker` around your scene setup code and check whether the first frame is taking 200+ ms. Shader compilation on first use (`Shader.CreateGPUProgram`; in **[Unity 6+]** warm up PSOs with `GraphicsStateCollection`) and large synchronous asset loads are the usual culprits.
+- **Worker thread utilization.** In CPU Timeline, are all available worker threads busy during Job System execution, or are jobs finishing on 1–2 threads with others idle? Idle workers indicate job batch count is too large (reduce `innerloopBatchCount` on `IJobParallelFor`) or dependency chains are too sequential. **[Unity 6.7+]** The *New Timeline (Experimental)* view in the CPU module shows job scheduling, dependencies, and main-thread waits.
 
 ---
 
@@ -282,7 +290,7 @@ After passing basic checks, investigate:
 - [ProfilerMarker API](https://docs.unity3d.com/6000.3/Documentation/ScriptReference/Unity.Profiling.ProfilerMarker.html)
 - [Standalone Profiler](https://docs.unity3d.com/6000.4/Documentation/Manual/profiler-standalone-process.html)
 - [Choose a render pipeline](https://docs.unity3d.com/Manual/choose-a-render-pipeline.html)
-- [BIRP deprecated in Unity 6.5](https://www.maxkillstudios.com/learn/birp-deprecated-migrate-urp-or-wait)
+- [BIRP deprecated in Unity 6.5](https://docs.unity3d.com/6000.5/Documentation/Manual/WhatsNewUnity65.html)
 - [Choosing your particle system solution](https://docs.unity3d.com/6000.4/Documentation/Manual/ChoosingYourParticleSystem.html)
 - [VFX Graph Visual Effect Bounds](https://docs.unity3d.com/Packages/com.unity.visualeffectgraph@17.6/manual/visual-effect-bounds.html)
 - [URP Rendering Layers](https://docs.unity3d.com/Packages/com.unity.render-pipelines.universal@14.0/manual/features/rendering-layers.html)
@@ -293,7 +301,7 @@ After passing basic checks, investigate:
 ### Unity Blog
 
 - [Saving memory with Addressables](https://unity.com/blog/technology/tales-from-the-optimization-trenches-saving-memory-with-addressables)
-- [Unite 2022 – Performance in Unity](https://www.youtube.com/c/UnityTechnologies)
+- [Unity — official YouTube channel (Unite performance talks)](https://www.youtube.com/@unity)
 - [Unity SRP Batcher — official deep dive](https://unity.com/blog/engine-platform/srp-batcher-speed-up-your-rendering)
 
 ### Community Guides and Blogs
@@ -341,7 +349,7 @@ After passing basic checks, investigate:
 
 ### Books
 
-- **"Unity Game Optimization, 3rd Edition"** — Chris Dickinson. The most comprehensive single-volume reference for Unity performance. Covers CPU, GPU, memory, physics, and audio in depth. Published by Packt; available in print and digital.
+- **"Unity Game Optimization, 3rd Edition"** — Dr. Davide Aversa and Chris Dickinson. The most comprehensive single-volume reference for Unity performance. Covers CPU, GPU, memory, physics, and audio in depth. Published by Packt; available in print and digital.
 - **"Game Programming Patterns"** — Robert Nystrom (free at [gameprogrammingpatterns.com](http://gameprogrammingpatterns.com)). Not Unity-specific but covers object pooling, event queues, component patterns, and data locality — directly applicable.
 - **"Data-Oriented Design"** — Richard Fabian (free at [dataorienteddesign.com](https://www.dataorienteddesign.com/dodbook/)). The theoretical foundation for DOTS/ECS; useful for understanding why ECS outperforms OOP at scale.
 
@@ -349,10 +357,10 @@ After passing basic checks, investigate:
 
 - [Unity DOTS Samples — GitHub](https://github.com/Unity-Technologies/EntityComponentSystemSamples) — Official ECS, Jobs, and Burst samples
 - [Unity Boss Room — GitHub](https://github.com/Unity-Technologies/com.unity.multiplayer.samples.coop) — Production NGO multiplayer reference
-- [Unity HLOD System — GitHub](https://github.com/Unity-Technologies/HLODSystem) — Hierarchical LOD for large scenes
+- [Unity HLOD System — GitHub](https://github.com/Unity-Technologies/HLODSystem) — Hierarchical LOD for large scenes (last updated in February 2023)
 - [Compilation Visualizer — GitHub (Needle Tools)](https://github.com/needle-tools/compilation-visualizer) — asmdef dependency audit
-- [Awesome Unity — GitHub](https://github.com/RyanNielson/awesome-unity) — Curated Unity resources list
-- [XeSS Unity Plugin — GitHub (Intel)](https://github.com/GameTechDev/XeSSUnityPlugin) — Open-source XeSS integration
+- [Awesome Unity — GitHub](https://github.com/RyanNielson/awesome-unity) — Curated Unity resources list (archived, no updates since January 2025)
+- [XeSS Unity Plugin — GitHub (Intel)](https://github.com/GameTechDev/XeSSUnityPlugin) — Open-source XeSS integration for HDRP (Unity 2022 LTS, with patches for Unity 6); archived in March 2026
 - [UniTask — GitHub (Cysharp)](https://github.com/Cysharp/UniTask) — Zero-allocation async/await for Unity
 
 ### Community

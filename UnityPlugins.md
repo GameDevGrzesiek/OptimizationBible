@@ -20,9 +20,10 @@ A curated list of plugins, packages, and tools that help with (or are relevant t
 |---|---|---|
 | [Memory Profiler](https://docs.unity3d.com/Packages/com.unity.memoryprofiler@latest) | Full memory snapshots with diffing | First-party package; essential for leak hunting |
 | [Profile Analyzer](https://docs.unity3d.com/Packages/com.unity.performance.profile-analyzer@latest) | Statistical comparison of profiler captures | First-party; quantitative before/after regression checks |
-| [Performance Testing Extension](https://docs.unity3d.com/Packages/com.unity.test-framework.performance@latest) | `Measure.Method` / `Measure.Frames` for automated perf tests | Integrates with CI to flag regressions |
+| [Project Auditor](https://docs.unity3d.com/6000.7/Documentation/Manual/project-auditor/project-auditor-introduction.html) | Static analysis of scripts, assets, shaders, and settings | First-party; built into the Editor from Unity 6.4, package for older versions |
+| [Performance Testing Extension](https://docs.unity3d.com/Packages/com.unity.test-framework.performance@latest) | `Measure.Method` / `Measure.Frames` for automated perf tests | Integrates with CI to flag regressions; ships with the Editor from Unity 6.6 |
 | [Compilation Visualizer](https://github.com/needle-tools/compilation-visualizer) | Visualizes asmdef compilation order and dependencies | Audit compile-time bottlenecks |
-| [Build Report Inspector](https://docs.unity3d.com/Packages/com.unity.build-report-inspector@latest) | Inspects build size per asset | Find what bloats your build |
+| [Build Report Inspector](https://docs.unity3d.com/Packages/com.unity.build-report-inspector@latest) | Inspects build size per asset | Find what bloats your build. Preview package; in Unity 6.6+ use the built-in Build Analysis window |
 | [Addressables](https://docs.unity3d.com/Packages/com.unity.addressables@latest) | Reference-counted async asset loading | The standard asset management layer; see the [Unity Tools doc](UnityTools.md) for the Profiler module tip |
 | [Graphy](https://github.com/Tayx94/graphy) | Runtime FPS / memory / audio monitor overlay | Free, MIT; great for QA builds |
 | [Superluminal](https://superluminal.eu/) | External sampling CPU profiler | Not a plugin per se, but attaches to Unity/IL2CPP builds |
@@ -42,6 +43,6 @@ A curated list of plugins, packages, and tools that help with (or are relevant t
 |---|---|---|
 | [UnityMeshSimplifier](https://github.com/Whinarn/UnityMeshSimplifier) | Automatic mesh decimation / LOD generation | Free, MIT |
 | [Amplify Impostors](https://assetstore.unity.com/packages/tools/utilities/amplify-impostors-119877) | Bakes meshes into billboard impostors | Massive draw call and triangle savings for distant objects |
-| [GPU Instancer Pro](https://assetstore.unity.com/packages/tools/utilities/gpu-instancer-pro-290293) | Indirect GPU instancing for vegetation/props/crowds | For pre-Unity 6 projects without GPU Resident Drawer |
+| [GPU Instancer Pro](https://assetstore.unity.com/packages/tools/utilities/gpu-instancer-pro-290293) | Indirect GPU instancing for vegetation/props/crowds | Supports Built-in, URP, and HDRP from Unity 2022.3 through Unity 6.6; most useful where GPU Resident Drawer isn't available |
 
 *(section to be expanded)*
